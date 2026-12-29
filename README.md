@@ -120,4 +120,4 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 - **C++20 Benchmark Report:** [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md)
 - **Fortran WRF v4.8.1 Baseline:** [benchmark/wrf-benchmark/benchmark-report.md](benchmark/wrf-benchmark/benchmark-report.md)
 - **Open-Source Weather Models Notes:** [open-weather-models.md](open-weather-models.md)
-- **License:** [LICENSE](LICENSE) (GNU GPL v3)
+- **License:** [LICENSE](LICENSE) (GNU AGPL v3)
