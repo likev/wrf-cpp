@@ -159,6 +159,12 @@ void print_usage(const char* prog) {
         "  --history-d01 <min>    Override d01 history_interval in minutes (default: 60)\n"
         "  --history-d02 <min>    Override d02 history_interval in minutes (default: 15)\n"
         "  --no-io                Disable NetCDF wrfout writing\n"
+        "  --profile              Print per-kernel wall-time breakdown in summary\n"
+        "  --dt-d01 <s>           Outer domain dt in s; scales d02 dt by ratio (default: 36)\n"
+        "  --ns-d01 <int>         Outer domain acoustic substeps per RK3 stage (default: 6)\n"
+        "  --ns-d02 <int>         Nested domain acoustic substeps per RK3 stage (default: 6)\n"
+        "  --radt <min>           Radiation call interval in minutes (default: 9)\n"
+        "  --check-every <int>    Check state finiteness every N steps (default: 10)\n"
         "  --pbl-cloud-cap <0|1>  Cap PBL diffusion inside clouds (default: 0)\n"
         "  --pblh-max <val>       Maximum PBL height in m (default: 4500)\n"
         "  --km-max <val>         Maximum PBL momentum diffusivity (default: 200)\n"
@@ -215,6 +221,51 @@ bool parse_args(int argc, char** argv, wrf::RunConfig& cfg) {
             cfg.d02.history_interval_min = static_cast<wrf::Real>(std::atof(v));
         } else if (arg == "--no-io") {
             cfg.no_io = true;
+        } else if (arg == "--profile") {
+            cfg.profile = true;
+        } else if (arg == "--dt-d01") {
+            const char* v = need_val("--dt-d01");
+            if (!v) return false;
+            const double dt1 = std::atof(v);
+            if (dt1 <= 0.0) {
+                std::fprintf(stderr, "Error: --dt-d01 must be > 0\n");
+                return false;
+            }
+            cfg.d01.dt = static_cast<wrf::Real>(dt1);
+            cfg.d02.dt = static_cast<wrf::Real>(dt1 / std::max(1, cfg.d02.parent_time_step_ratio));
+        } else if (arg == "--ns-d01") {
+            const char* v = need_val("--ns-d01");
+            if (!v) return false;
+            cfg.d01.acoustic_substeps = std::atoi(v);
+            if (cfg.d01.acoustic_substeps < 1) {
+                std::fprintf(stderr, "Error: --ns-d01 must be >= 1\n");
+                return false;
+            }
+        } else if (arg == "--ns-d02") {
+            const char* v = need_val("--ns-d02");
+            if (!v) return false;
+            cfg.d02.acoustic_substeps = std::atoi(v);
+            if (cfg.d02.acoustic_substeps < 1) {
+                std::fprintf(stderr, "Error: --ns-d02 must be >= 1\n");
+                return false;
+            }
+        } else if (arg == "--radt") {
+            const char* v = need_val("--radt");
+            if (!v) return false;
+            const double radt = std::atof(v);
+            if (radt <= 0.0) {
+                std::fprintf(stderr, "Error: --radt must be > 0\n");
+                return false;
+            }
+            cfg.d01.radt_min = cfg.d02.radt_min = static_cast<wrf::Real>(radt);
+        } else if (arg == "--check-every") {
+            const char* v = need_val("--check-every");
+            if (!v) return false;
+            cfg.check_every = std::atoi(v);
+            if (cfg.check_every < 1) {
+                std::fprintf(stderr, "Error: --check-every must be >= 1\n");
+                return false;
+            }
         } else if (arg == "--pbl-cloud-cap") {
             const char* v = need_val("--pbl-cloud-cap");
             if (!v) return false;
@@ -366,6 +417,27 @@ int main(int argc, char** argv) {
         if (!overrides.empty()) {
             std::printf("  tuning: %s\n", overrides.c_str());
         }
+        std::string perf_flags;
+        auto add_perf = [&](const char* fmt, auto val) {
+            char b[64];
+            std::snprintf(b, sizeof(b), fmt, val);
+            if (!perf_flags.empty()) perf_flags += ", ";
+            perf_flags += b;
+        };
+        if (run_cfg.profile) perf_flags += "profile=1";
+        if (std::abs(static_cast<double>(d01_cfg.dt) - 36.0) > 1e-9) {
+            add_perf("dt_d01=%.2f", static_cast<double>(d01_cfg.dt));
+            add_perf("dt_d02=%.2f", static_cast<double>(d02_cfg.dt));
+        }
+        if (d01_cfg.acoustic_substeps != 6) add_perf("ns_d01=%d", d01_cfg.acoustic_substeps);
+        if (d02_cfg.acoustic_substeps != 6) add_perf("ns_d02=%d", d02_cfg.acoustic_substeps);
+        if (std::abs(static_cast<double>(d01_cfg.radt_min) - 9.0) > 1e-9) {
+            add_perf("radt=%.2f", static_cast<double>(d01_cfg.radt_min));
+        }
+        if (run_cfg.check_every != 10) add_perf("check_every=%d", run_cfg.check_every);
+        if (!perf_flags.empty()) {
+            std::printf("  perf: %s\n", perf_flags.c_str());
+        }
     }
 
     wrf::DomainState s1(d01_cfg);
@@ -412,8 +484,12 @@ int main(int argc, char** argv) {
     wrf::WrfOutWriter out_d01(d01_cfg, run_cfg.output_dir, !run_cfg.no_io);
     wrf::WrfOutWriter out_d02(d02_cfg, run_cfg.output_dir, !run_cfg.no_io);
 
+    wrf::StepProfile prof;
+    wrf::StepProfile* prof_ptr = run_cfg.profile ? &prof : nullptr;
+
     std::string io_err;
     if (!run_cfg.no_io) {
+        const auto io_t0 = prof_ptr ? Clock::now() : Clock::time_point{};
         if (!out_d01.write_frame(s1, 0.0, &io_err)) {
             std::fprintf(stderr, "Failed writing initial d01 frame: %s\n", io_err.c_str());
             return 1;
@@ -422,6 +498,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Failed writing initial d02 frame: %s\n", io_err.c_str());
             return 1;
         }
+        if (prof_ptr) prof_ptr->io_s += std::chrono::duration<double>(Clock::now() - io_t0).count();
     }
 
     const double total_sim_s = run_cfg.hours * 3600.0;
@@ -446,6 +523,8 @@ int main(int argc, char** argv) {
     const auto t_run_start = Clock::now();
 
     std::string finite_msg;
+    const int check_every = std::max(1, run_cfg.check_every);
+    long long d02_step_global = 0;
     for (int step = 0; step < n_steps_d01; ++step) {
         const double t1_now = step * dt1;
         const double t1_next = (step + 1) * dt1;
@@ -458,10 +537,14 @@ int main(int argc, char** argv) {
         const bool do_rad_1 = (rad_b1 != last_rad_bucket_1);
         if (do_rad_1) last_rad_bucket_1 = rad_b1;
 
+        const bool want_hist_1 = (!run_cfg.no_io && hist1_s > 0.0) &&
+            (static_cast<long long>(std::floor((t1_next + 1e-6) / hist1_s)) > last_hist_bucket_1);
+
         // Advance outer domain d01
         const auto d1_t0 = Clock::now();
-        wrf::rk3_dynamics_step(s1, d01_cfg.dt, d01_cfg.acoustic_substeps, d01_cfg, t1_now, bdy_ptr, nullptr);
-        wrf::step_physics(s1, d01_cfg.dt, t1_now, do_rad_1, d01_cfg);
+        wrf::rk3_dynamics_step(s1, d01_cfg.dt, d01_cfg.acoustic_substeps, d01_cfg, t1_now,
+                               bdy_ptr, nullptr, prof_ptr);
+        wrf::step_physics(s1, d01_cfg.dt, t1_now, do_rad_1, d01_cfg, prof_ptr);
         s1.sim_time_s = t1_next;
         const double d1_elapsed = std::chrono::duration<double>(Clock::now() - d1_t0).count();
         wall_d01_s += d1_elapsed;
@@ -469,24 +552,38 @@ int main(int argc, char** argv) {
         std::printf("Timing for main: time %s on domain  1: %10.5f elapsed seconds\n",
                     format_wrf_time(start_time, t1_next).c_str(), d1_elapsed);
 
-        if (!wrf::check_state_finite(s1, finite_msg)) {
-            std::fprintf(stderr, "ERROR: d01 became non-finite at t=%.1f s: %s\n",
-                         t1_next, finite_msg.c_str());
-            return 2;
+        const bool do_check_1 = (step == 0) || (((step + 1) % check_every) == 0) ||
+                                (step == n_steps_d01 - 1) || want_hist_1;
+        if (do_check_1) {
+            const auto cf_t0 = prof_ptr ? Clock::now() : Clock::time_point{};
+            const bool ok = wrf::check_state_finite(s1, finite_msg);
+            if (prof_ptr) {
+                prof_ptr->check_finite_s += std::chrono::duration<double>(Clock::now() - cf_t0).count();
+            }
+            if (!ok) {
+                std::fprintf(stderr, "ERROR: d01 became non-finite at t=%.1f s: %s\n",
+                             t1_next, finite_msg.c_str());
+                return 2;
+            }
         }
 
         // Advance nested domain d02 (ratio_t substeps per d01 step)
         for (int sub = 0; sub < ratio_t; ++sub) {
             const double t2_now = t1_now + sub * dt2;
             const double t2_next = t1_now + (sub + 1) * dt2;
+            ++d02_step_global;
 
             const long long rad_b2 = static_cast<long long>(std::floor((t2_now + 1e-6) / radt2_s));
             const bool do_rad_2 = (rad_b2 != last_rad_bucket_2);
             if (do_rad_2) last_rad_bucket_2 = rad_b2;
 
+            const bool want_hist_2 = (!run_cfg.no_io && hist2_s > 0.0) &&
+                (static_cast<long long>(std::floor((t2_next + 1e-6) / hist2_s)) > last_hist_bucket_2);
+
             const auto d2_t0 = Clock::now();
-            wrf::rk3_dynamics_step(s2, d02_cfg.dt, d02_cfg.acoustic_substeps, d02_cfg, t2_now, nullptr, &s1);
-            wrf::step_physics(s2, d02_cfg.dt, t2_now, do_rad_2, d02_cfg);
+            wrf::rk3_dynamics_step(s2, d02_cfg.dt, d02_cfg.acoustic_substeps, d02_cfg, t2_now,
+                                   nullptr, &s1, prof_ptr);
+            wrf::step_physics(s2, d02_cfg.dt, t2_now, do_rad_2, d02_cfg, prof_ptr);
             s2.sim_time_s = t2_next;
             const double d2_elapsed = std::chrono::duration<double>(Clock::now() - d2_t0).count();
             wall_d02_s += d2_elapsed;
@@ -494,32 +591,43 @@ int main(int argc, char** argv) {
             std::printf("Timing for main: time %s on domain  2: %10.5f elapsed seconds\n",
                         format_wrf_time(start_time, t2_next).c_str(), d2_elapsed);
 
-            if (!wrf::check_state_finite(s2, finite_msg)) {
-                std::fprintf(stderr, "ERROR: d02 became non-finite at t=%.1f s: %s\n",
-                             t2_next, finite_msg.c_str());
-                return 2;
+            const bool do_check_2 = (d02_step_global == 1) || ((d02_step_global % check_every) == 0) ||
+                                    (step == n_steps_d01 - 1 && sub == ratio_t - 1) || want_hist_2;
+            if (do_check_2) {
+                const auto cf_t0 = prof_ptr ? Clock::now() : Clock::time_point{};
+                const bool ok = wrf::check_state_finite(s2, finite_msg);
+                if (prof_ptr) {
+                    prof_ptr->check_finite_s += std::chrono::duration<double>(Clock::now() - cf_t0).count();
+                }
+                if (!ok) {
+                    std::fprintf(stderr, "ERROR: d02 became non-finite at t=%.1f s: %s\n",
+                                 t2_next, finite_msg.c_str());
+                    return 2;
+                }
             }
 
-            if (!run_cfg.no_io && hist2_s > 0.0) {
-                const long long hb2 = static_cast<long long>(std::floor((t2_next + 1e-6) / hist2_s));
-                if (hb2 > last_hist_bucket_2) {
-                    last_hist_bucket_2 = hb2;
-                    if (!out_d02.write_frame(s2, t2_next, &io_err)) {
-                        std::fprintf(stderr, "Failed writing d02 frame: %s\n", io_err.c_str());
-                        return 1;
-                    }
+            if (want_hist_2) {
+                last_hist_bucket_2 = static_cast<long long>(std::floor((t2_next + 1e-6) / hist2_s));
+                const auto io_t0 = prof_ptr ? Clock::now() : Clock::time_point{};
+                if (!out_d02.write_frame(s2, t2_next, &io_err)) {
+                    std::fprintf(stderr, "Failed writing d02 frame: %s\n", io_err.c_str());
+                    return 1;
+                }
+                if (prof_ptr) {
+                    prof_ptr->io_s += std::chrono::duration<double>(Clock::now() - io_t0).count();
                 }
             }
         }
 
-        if (!run_cfg.no_io && hist1_s > 0.0) {
-            const long long hb1 = static_cast<long long>(std::floor((t1_next + 1e-6) / hist1_s));
-            if (hb1 > last_hist_bucket_1) {
-                last_hist_bucket_1 = hb1;
-                if (!out_d01.write_frame(s1, t1_next, &io_err)) {
-                    std::fprintf(stderr, "Failed writing d01 frame: %s\n", io_err.c_str());
-                    return 1;
-                }
+        if (want_hist_1) {
+            last_hist_bucket_1 = static_cast<long long>(std::floor((t1_next + 1e-6) / hist1_s));
+            const auto io_t0 = prof_ptr ? Clock::now() : Clock::time_point{};
+            if (!out_d01.write_frame(s1, t1_next, &io_err)) {
+                std::fprintf(stderr, "Failed writing d01 frame: %s\n", io_err.c_str());
+                return 1;
+            }
+            if (prof_ptr) {
+                prof_ptr->io_s += std::chrono::duration<double>(Clock::now() - io_t0).count();
             }
         }
     }
@@ -552,5 +660,29 @@ int main(int argc, char** argv) {
                 out_d01.frames_written(), out_d02.frames_written());
     print_stats("d01", compute_stats(s1));
     print_stats("d02", compute_stats(s2));
+
+    if (prof_ptr) {
+        const double pct = (total_wall_s > 0.0) ? (100.0 / total_wall_s) : 0.0;
+        const double sum_s = prof.dyn_init_s + prof.dyn_mom_cor_s + prof.dyn_smag_s +
+                             prof.dyn_acoustic_s + prof.dyn_scalar_adv_s +
+                             prof.dyn_ray_bdy_eos_s + prof.phys_rad_s +
+                             prof.phys_sfc_pbl_cu_mp_s + prof.check_finite_s + prof.io_s;
+        std::printf("\n=== Kernel Profile (d01+d02 cumulative) ===\n");
+        auto row = [&](const char* name, double sec) {
+            std::printf("  %-22s: %9.4f s (%5.1f%%)\n", name, sec, sec * pct);
+        };
+        row("dyn_init", prof.dyn_init_s);
+        row("dyn_mom_cor", prof.dyn_mom_cor_s);
+        row("dyn_smag", prof.dyn_smag_s);
+        row("dyn_acoustic", prof.dyn_acoustic_s);
+        row("dyn_scalar_adv", prof.dyn_scalar_adv_s);
+        row("dyn_ray_bdy_eos", prof.dyn_ray_bdy_eos_s);
+        row("phys_rad", prof.phys_rad_s);
+        row("phys_sfc_pbl_cu_mp", prof.phys_sfc_pbl_cu_mp_s);
+        row("check_finite", prof.check_finite_s);
+        row("io", prof.io_s);
+        row("instrumented_sum", sum_s);
+        row("unaccounted", std::max(0.0, total_wall_s - sum_s));
+    }
     return 0;
 }

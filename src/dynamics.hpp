@@ -79,6 +79,7 @@ void rk3_dynamics_step(
     const DomainConfig& cfg,
     double sim_time_s,
     const BoundaryData* bdy_d01 = nullptr,
-    const DomainState* parent_d01 = nullptr);
+    const DomainState* parent_d01 = nullptr,
+    StepProfile* prof = nullptr);
 
 }  // namespace wrf

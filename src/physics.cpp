@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -280,6 +281,43 @@ inline void parse_start_time_utc(const std::string& start_str, int fallback_doy,
         doy_out = fallback_doy;
     }
 }
+
+struct PhysicsWorkspace {
+    int nz = 0, ny = 0, nx = 0;
+    std::vector<Real> km_buf;
+    std::vector<Real> u0_buf;
+    std::vector<Real> v0_buf;
+    const Real* last_cu_ptr = nullptr;
+    bool cu_zeroed = false;
+
+    void ensure(int nz_in, int ny_in, int nx_in) {
+        if (nz == nz_in && ny == ny_in && nx == nx_in) return;
+        nz = nz_in;
+        ny = ny_in;
+        nx = nx_in;
+        km_buf.resize(static_cast<std::size_t>(nz) * static_cast<std::size_t>(ny) *
+                      static_cast<std::size_t>(nx));
+        u0_buf.resize(static_cast<std::size_t>(ny) * static_cast<std::size_t>(nx + 1));
+        v0_buf.resize(static_cast<std::size_t>(ny + 1) * static_cast<std::size_t>(nx));
+        last_cu_ptr = nullptr;
+        cu_zeroed = false;
+    }
+};
+
+struct PhysicsWorkspaceCache {
+    PhysicsWorkspace slots[2];
+    int next_evict = 0;
+
+    PhysicsWorkspace& get(int nz, int ny, int nx) {
+        for (int i = 0; i < 2; ++i) {
+            if (slots[i].nz == nz && slots[i].ny == ny && slots[i].nx == nx) return slots[i];
+        }
+        PhysicsWorkspace& s = slots[next_evict];
+        next_evict ^= 1;
+        s.ensure(nz, ny, nx);
+        return s;
+    }
+};
 
 /// Cache-line-aligned strip workspace holding `kVec` contiguous `i` columns per `k`.
 /// Zero heap allocations for standard WRF vertical levels (`nz <= 64`).
@@ -782,7 +820,7 @@ inline void load_strip_thermo(DomainState& s, int j, int i0, int nv, Real dt_rad
             const Real qvk = qv_r[v] > kR0 ? qv_r[v] : kR0;
             const Real dmk = std::max(static_cast<Real>(1e-6), (c1 * mut_v[v] + c2) * dnw_g);
             Real rk = rho_r[v];
-            if (!(rk > static_cast<Real>(1e-4) && std::isfinite(rk))) {
+            if (!(rk > static_cast<Real>(1e-4))) {
                 const Real tv = std::max(static_cast<Real>(100.0), Tk * (kR1 + kEp1 * qvk));
                 rk = std::max(static_cast<Real>(1e-4), pk / (kRd * tv));
             }
@@ -877,9 +915,11 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
             std::max(hfx_prev / (rho_0 * kCp), static_cast<Real>(0.002) * (tsk - T_a));
         const Real pblh_eff =
             clamp_r(s.pblh(j, i), static_cast<Real>(300.0), static_cast<Real>(2500.0));
-        w_star = clamp_r(static_cast<Real>(std::cbrt(
-                             std::max(0.0, static_cast<double>((kG / T_a) * wt_sfc * pblh_eff)))),
-                         kR0, static_cast<Real>(2.8));
+        const Real buo_term = (kG / T_a) * wt_sfc * pblh_eff;
+        w_star = (buo_term > kR0)
+                     ? clamp_r(pow_r(buo_term, static_cast<Real>(1.0 / 3.0)),
+                               kR0, static_cast<Real>(2.8))
+                     : kR0;
     }
     const Real wg = static_cast<Real>(1.2) * w_star;
     const Real u_eff = std::max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0 + wg * wg));
@@ -1123,13 +1163,23 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
 
     const Real inv_dt = kR1 / dt;
 
+    // Sliding u/v cell-center averages across k halve staggered wind loads.
+    Real uc_prev[kVec], vc_prev[kVec];
+    if (nz > 0) {
+        const Real* __restrict__ uk0 = s.u.row_ptr(0, j) + i0;
+        const Real* __restrict__ vs0 = s.v.row_ptr(0, j) + i0;
+        const Real* __restrict__ vn0 = s.v.row_ptr(0, j + 1) + i0;
+#pragma omp simd
+        for (int v = 0; v < nv; ++v) {
+            uc_prev[v] = static_cast<Real>(0.5) * (uk0[v] + uk0[v + 1]);
+            vc_prev[v] = static_cast<Real>(0.5) * (vs0[v] + vn0[v]);
+        }
+    }
+
     for (int k = 0; k < nz - 1; ++k) {
         const int off = k * kVec;
         const int off1 = (k + 1) * kVec;
-        const Real* __restrict__ uk0 = s.u.row_ptr(k, j) + i0;
         const Real* __restrict__ uk1 = s.u.row_ptr(k + 1, j) + i0;
-        const Real* __restrict__ vs0 = s.v.row_ptr(k, j) + i0;
-        const Real* __restrict__ vn0 = s.v.row_ptr(k, j + 1) + i0;
         const Real* __restrict__ vs1 = s.v.row_ptr(k + 1, j) + i0;
         const Real* __restrict__ vn1 = s.v.row_ptr(k + 1, j + 1) + i0;
         Real* __restrict__ km_out = km_buf + idx3(k, j, i0, ny, nx);
@@ -1137,6 +1187,8 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
         Real* __restrict__ gho = cs.gh + off;
 #pragma omp simd
         for (int v = 0; v < nv; ++v) {
+            const Real uc1 = static_cast<Real>(0.5) * (uk1[v] + uk1[v + 1]);
+            const Real vc1 = static_cast<Real>(0.5) * (vs1[v] + vn1[v]);
             const Real z_half = static_cast<Real>(0.5) * (cs.z[off + v] + cs.z[off1 + v]);
             const Real dz_half = std::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
             const Real inv_dz = kR1 / dz_half;
@@ -1150,10 +1202,8 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
                 km = clamp_r(k_pbl, k_bg, tune.km_max);
                 kh = clamp_r(k_pbl * static_cast<Real>(1.15), k_bg, tune.kh_max);
             } else {
-                const Real duk =
-                    static_cast<Real>(0.5) * ((uk1[v] + uk1[v + 1]) - (uk0[v] + uk0[v + 1]));
-                const Real dvk =
-                    static_cast<Real>(0.5) * ((vs1[v] + vn1[v]) - (vs0[v] + vn0[v]));
+                const Real duk = uc1 - uc_prev[v];
+                const Real dvk = vc1 - vc_prev[v];
                 const Real s2 = std::max(static_cast<Real>(1e-8),
                                          (duk * duk + dvk * dvk) * inv_dz * inv_dz);
                 const Real n2 =
@@ -1166,6 +1216,8 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
                              static_cast<Real>(20.0));
                 kh = km;
             }
+            uc_prev[v] = uc1;
+            vc_prev[v] = vc1;
             gmo[v] = rho_half * km * inv_dz;
             gho[v] = rho_half * kh * inv_dz;
             km_out[v] = km;
@@ -1858,6 +1910,12 @@ inline void microphysics_strip(DomainState& s, Real dt, int j, int i0, int nv,
                 continue;
             }
             const Real Tk = cs.T[off + v];
+            // Strictly conservative lower-bound fast-skip (avoids fast_expf on clearly dry layers).
+            if ((Tk > static_cast<Real>(275.0) && qv_raw < static_cast<Real>(1.0e-3)) ||
+                (Tk > static_cast<Real>(255.0) && qv_raw < static_cast<Real>(1.0e-4)) ||
+                (Tk > static_cast<Real>(235.0) && qv_raw < static_cast<Real>(1.0e-5))) {
+                continue;
+            }
             if (qv_raw >= static_cast<Real>(0.98) * qsat_from_es(cs.p[off + v], es_mix_fast(Tk))) {
                 active[v] = 1;
                 ++n_active;
@@ -1902,6 +1960,7 @@ inline void pbl_u_strip(DomainState& s, Real dt, int j, int i0, int nv,
         v_at_u[v] = static_cast<Real>(0.25) * (v0_s[il] + v0_n[il] + v0_s[ir] + v0_n[ir]);
     }
 
+    const bool interior_u = (i0 >= 1 && i0 + nv <= nx);
     for (int k = 0; k < nz; ++k) {
         const int off = k * kVec;
         const Real c1 = s.c1h(k);
@@ -1910,15 +1969,31 @@ inline void pbl_u_strip(DomainState& s, Real dt, int j, int i0, int nv,
         const Real* __restrict__ ur = s.u.row_ptr(k, j) + i0;
         const Real* __restrict__ rr = s.rho.row_ptr(k, j);
         const Real* __restrict__ zr = s.z.row_ptr(k, j);
-        for (int v = 0; v < nv; ++v) {
-            const int il = il_a[v];
-            const int ir = ir_a[v];
-            cs.th[off + v] = ur[v];
-            cs.dm[off + v] = std::max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
-            Real rk = static_cast<Real>(0.5) * (rr[il] + rr[ir]);
-            if (rk <= static_cast<Real>(1e-4)) rk = kR1;
-            cs.rho[off + v] = rk;
-            cs.z[off + v] = static_cast<Real>(0.5) * (zr[il] + zr[ir]);
+        if (interior_u) {
+            const Real* __restrict__ rr_l = rr + (i0 - 1);
+            const Real* __restrict__ rr_r = rr + i0;
+            const Real* __restrict__ zr_l = zr + (i0 - 1);
+            const Real* __restrict__ zr_r = zr + i0;
+#pragma omp simd
+            for (int v = 0; v < nv; ++v) {
+                cs.th[off + v] = ur[v];
+                cs.dm[off + v] = std::max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
+                Real rk = static_cast<Real>(0.5) * (rr_l[v] + rr_r[v]);
+                if (rk <= static_cast<Real>(1e-4)) rk = kR1;
+                cs.rho[off + v] = rk;
+                cs.z[off + v] = static_cast<Real>(0.5) * (zr_l[v] + zr_r[v]);
+            }
+        } else {
+            for (int v = 0; v < nv; ++v) {
+                const int il = il_a[v];
+                const int ir = ir_a[v];
+                cs.th[off + v] = ur[v];
+                cs.dm[off + v] = std::max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
+                Real rk = static_cast<Real>(0.5) * (rr[il] + rr[ir]);
+                if (rk <= static_cast<Real>(1e-4)) rk = kR1;
+                cs.rho[off + v] = rk;
+                cs.z[off + v] = static_cast<Real>(0.5) * (zr[il] + zr[ir]);
+            }
         }
     }
 
@@ -1933,11 +2008,23 @@ inline void pbl_u_strip(DomainState& s, Real dt, int j, int i0, int nv,
         const int off1 = (k + 1) * kVec;
         const Real* __restrict__ km_r = km_buf + static_cast<std::size_t>(k) * ny * nx +
                                         static_cast<std::size_t>(j) * nx;
-        for (int v = 0; v < nv; ++v) {
-            const Real dz_half = std::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
-            const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
-            const Real km = static_cast<Real>(0.5) * (km_r[il_a[v]] + km_r[ir_a[v]]);
-            cs.gm[off + v] = rho_half * km / dz_half;
+        if (interior_u) {
+            const Real* __restrict__ km_l = km_r + (i0 - 1);
+            const Real* __restrict__ km_rr = km_r + i0;
+#pragma omp simd
+            for (int v = 0; v < nv; ++v) {
+                const Real dz_half = std::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
+                const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
+                const Real km = static_cast<Real>(0.5) * (km_l[v] + km_rr[v]);
+                cs.gm[off + v] = rho_half * km / dz_half;
+            }
+        } else {
+            for (int v = 0; v < nv; ++v) {
+                const Real dz_half = std::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
+                const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
+                const Real km = static_cast<Real>(0.5) * (km_r[il_a[v]] + km_r[ir_a[v]]);
+                cs.gm[off + v] = rho_half * km / dz_half;
+            }
         }
     }
 
@@ -2422,21 +2509,19 @@ void step_pbl(DomainState& s, Real dt) {
     const int ny = s.ny;
     const int nx = s.nx;
 
-    const std::size_t km_n = static_cast<std::size_t>(nz) * static_cast<std::size_t>(ny) *
-                             static_cast<std::size_t>(nx);
     const std::size_t u0_n = static_cast<std::size_t>(ny) * static_cast<std::size_t>(nx + 1);
     const std::size_t v0_n = static_cast<std::size_t>(ny + 1) * static_cast<std::size_t>(nx);
-    auto km_buf = std::make_unique_for_overwrite<Real[]>(km_n);
-    auto u0_buf = std::make_unique_for_overwrite<Real[]>(u0_n);
-    auto v0_buf = std::make_unique_for_overwrite<Real[]>(v0_n);
-    std::memcpy(u0_buf.get(), s.u.plane_ptr(0), u0_n * sizeof(Real));
-    std::memcpy(v0_buf.get(), s.v.plane_ptr(0), v0_n * sizeof(Real));
+    thread_local PhysicsWorkspaceCache pbl_ws_cache;
+    PhysicsWorkspace& ws = pbl_ws_cache.get(nz, ny, nx);
+    // Bind plain pointers BEFORE `#pragma omp parallel` (never touch thread_local inside parallel).
+    Real* __restrict__ km_p = ws.km_buf.data();
+    Real* __restrict__ u0_p = ws.u0_buf.data();
+    Real* __restrict__ v0_p = ws.v0_buf.data();
+    std::memcpy(u0_p, s.u.plane_ptr(0), u0_n * sizeof(Real));
+    std::memcpy(v0_p, s.v.plane_ptr(0), v0_n * sizeof(Real));
 
     const int u_stride = nx + 1;
     const int v_stride = nx;
-    const Real* __restrict__ u0_p = u0_buf.get();
-    const Real* __restrict__ v0_p = v0_buf.get();
-    Real* __restrict__ km_p = km_buf.get();
     const PhysicsTuning default_tune{};
 
 #pragma omp parallel
@@ -2520,11 +2605,18 @@ void update_surface_diagnostics(DomainState& s) {
 }
 
 void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
-                  const DomainConfig& cfg) {
+                  const DomainConfig& cfg, StepProfile* prof) {
+    using ProfClock = std::chrono::steady_clock;
     if (do_radiation) {
+        const auto t0 = prof ? ProfClock::now() : ProfClock::time_point{};
         const Real dt_rad = cfg.radt_min * static_cast<Real>(60.0);
         step_radiation(s, dt_rad, sim_time_s, cfg.julian_day);
+        if (prof) {
+            prof->phys_rad_s += std::chrono::duration<double>(ProfClock::now() - t0).count();
+        }
     }
+
+    const auto t_phys = prof ? ProfClock::now() : ProfClock::time_point{};
 
     if (dt <= kR0) {
         if (cfg.cu_physics == 0) {
@@ -2533,6 +2625,10 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
             s.cu_qc_tend.zero();
         }
         update_surface_diagnostics(s);
+        if (prof) {
+            prof->phys_sfc_pbl_cu_mp_s +=
+                std::chrono::duration<double>(ProfClock::now() - t_phys).count();
+        }
         return;
     }
 
@@ -2552,25 +2648,34 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
         do_cu ? gf_scale_factor(static_cast<double>(s.dx), static_cast<double>(s.dy))
               : ((tune.cu_d02_scale > kR0) ? static_cast<double>(tune.cu_d02_scale) : 0.0);
     const bool run_cu_col = (cu_scale > 0.0);
-    s.cu_t_tend.zero();
-    s.cu_qv_tend.zero();
-    s.cu_qc_tend.zero();
 
-    const std::size_t km_n = static_cast<std::size_t>(nz) * static_cast<std::size_t>(ny) *
-                             static_cast<std::size_t>(nx);
+    thread_local PhysicsWorkspaceCache phys_ws_cache;
+    PhysicsWorkspace& ws = phys_ws_cache.get(nz, ny, nx);
+    if (run_cu_col) {
+        s.cu_t_tend.zero();
+        s.cu_qv_tend.zero();
+        s.cu_qc_tend.zero();
+        ws.last_cu_ptr = s.cu_t_tend.data();
+        ws.cu_zeroed = false;
+    } else if (!ws.cu_zeroed || ws.last_cu_ptr != s.cu_t_tend.data()) {
+        s.cu_t_tend.zero();
+        s.cu_qv_tend.zero();
+        s.cu_qc_tend.zero();
+        ws.last_cu_ptr = s.cu_t_tend.data();
+        ws.cu_zeroed = true;
+    }
+
     const std::size_t u0_n = static_cast<std::size_t>(ny) * static_cast<std::size_t>(nx + 1);
     const std::size_t v0_n = static_cast<std::size_t>(ny + 1) * static_cast<std::size_t>(nx);
-    auto km_buf = std::make_unique_for_overwrite<Real[]>(km_n);
-    auto u0_buf = std::make_unique_for_overwrite<Real[]>(u0_n);
-    auto v0_buf = std::make_unique_for_overwrite<Real[]>(v0_n);
-    std::memcpy(u0_buf.get(), s.u.plane_ptr(0), u0_n * sizeof(Real));
-    std::memcpy(v0_buf.get(), s.v.plane_ptr(0), v0_n * sizeof(Real));
+    // Bind plain pointers BEFORE `#pragma omp parallel` (never touch thread_local inside parallel).
+    Real* __restrict__ km_p = ws.km_buf.data();
+    Real* __restrict__ u0_p = ws.u0_buf.data();
+    Real* __restrict__ v0_p = ws.v0_buf.data();
+    std::memcpy(u0_p, s.u.plane_ptr(0), u0_n * sizeof(Real));
+    std::memcpy(v0_p, s.v.plane_ptr(0), v0_n * sizeof(Real));
 
     const int u_stride = nx + 1;
     const int v_stride = nx;
-    const Real* __restrict__ u0_p = u0_buf.get();
-    const Real* __restrict__ v0_p = v0_buf.get();
-    Real* __restrict__ km_p = km_buf.get();
 
 #pragma omp parallel
     {
@@ -2661,6 +2766,11 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
                 surface_diag_strip(s, j, i0, nv, tune);
             }
         }
+    }
+
+    if (prof) {
+        prof->phys_sfc_pbl_cu_mp_s +=
+            std::chrono::duration<double>(ProfClock::now() - t_phys).count();
     }
 }
 

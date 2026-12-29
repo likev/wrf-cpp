@@ -42,6 +42,7 @@ void step_physics(
     Real dt,
     double sim_time_s,
     bool do_radiation,
-    const DomainConfig& cfg);
+    const DomainConfig& cfg,
+    StepProfile* prof = nullptr);
 
 }  // namespace wrf

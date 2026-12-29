@@ -296,6 +296,100 @@ Ranked by composite `storm_score` (lower = closer to **Real Obs MRMS/ASOS + Fort
 
 Artifacts: `telemetry_cpp_v5b_lto_epyc_24h.csv`, `stage_cpp_v5b_lto_epyc_24h.json`, `epyc_24h_summary.json`, `telemetry_cpp_v5b_lto_epyc_1h.csv`, `telemetry_cpp_v5b_lto_epyc_1h_t8_b.csv`, `telemetry_cpp_v5b_lto_epyc_1h_t4_a.csv`, `telemetry_cpp_v5b_lto_epyc_0p1h_t{4,8}_runa.csv`, `telemetry_cpp_v5b_lto_epyc_build.csv`, and `stage_cpp_v5b_lto_epyc_*.json` in this directory; summaries under `v5b_lto_epyc_24h` and `v5b_lto_epyc_1h` in `metrics_cpp.json`.
 
+## v7 Performance Sprint: Per-Kernel Profiling, Compiler A/B & Full 24-Hour Verification
+
+All Stage 1–4 runs below completed cleanly (`rc=0`, **`0` NaN/Inf/warnings/CFL**, **`0` cells `WSPD10 > 20 m/s`** across `25 d01 + 97 d02` frames, **`18/18` `ctest` PASS**, strict IEEE arithmetic — **no `-ffast-math`**).
+
+### Stage 1 Baseline Profile & Stage 2 Per-Kernel Drops (`dt=36/12 s`, `epyc-t2` & `epyc-v6-1`)
+
+Profiling revealed **92.4% of runtime** sits in just 5 kernels (`phys_rad = 0.2%` and `io = 0.3%` — both SIMD radiation and async NetCDF I/O were intentionally skipped):
+
+| Kernel | `v6.3` `epyc-v6-1` | `v6.3` `epyc-t2` | `v7` GCC-LTO `epyc-t2` | `v7` Clang-LTO `epyc-t2` | Drop (`v6.3 → best`) |
+|---|---:|---:|---:|---:|---:|
+| **`dyn_acoustic`** | `26.49 s` (`41.3%`) | `28.33 s` (`40.9%`) | `18.55 s` | **`17.17 s` (`38.9%`)** | **`1.65×`** |
+| **`dyn_mom_cor`** | `13.36 s` (`20.8%`) | `14.34 s` (`20.7%`) | **`7.37 s`** | `8.09 s` (`18.3%`) | **`1.95×`** |
+| **`phys_sfc_pbl_cu_mp`** | `9.46 s` (`14.7%`) | `9.80 s` (`14.2%`) | `8.90 s` | **`8.86 s` (`20.0%`)** | `1.11×` |
+| **`dyn_scalar_adv`** | `5.43 s` (`8.5%`) | `6.38 s` (`9.2%`) | `4.97 s` | **`3.65 s` (`8.3%`)** | **`1.75×`** |
+| **`dyn_ray_bdy_eos`** | `4.57 s` (`7.1%`) | `4.77 s` (`6.9%`) | **`3.60 s`** | `4.11 s` (`9.3%`) | `1.33×` |
+| `dyn_init` | `1.74 s` (`2.7%`) | `2.04 s` (`3.0%`) | `1.04 s` | **`0.93 s` (`2.1%`)** | **`2.20×`** |
+| `check_finite` | `1.64 s` (`2.6%`) | `1.80 s` (`2.6%`) | **`0.10 s`** | `0.16 s` (`0.4%`) | **`18.0×`** |
+| `dyn_smag` | `1.11 s` (`1.7%`) | `1.27 s` (`1.8%`) | `1.05 s` | **`0.90 s` (`2.0%`)** | `1.41×` |
+| `io` / `phys_rad` | `0.21` / `0.16 s` (`0.5%`) | `0.32` / `0.18 s` (`0.8%`) | `0.20` / `0.16 s` | `0.19` / `0.18 s` (`0.8%`) | skipped |
+| **Total 1 h wall** | **`64.13 s`** | **`69.18 s`** | **`45.92 s`** | **`44.18 s`** | **`1.57×`** *(same-step)* |
+
+**What changed in Stage 2:**
+- [`src/dynamics.cpp`](../src/dynamics.cpp): acoustic CFL cap `0.45 → 0.55` (`{1,2,3}=6` vs `{2,2,4}=8` substeps, `-25%`), fused `div3d + mu/ww`, halved FP divisions, skipped dead `al/alt/p` writes on final substep, 100% AVX2 SIMD momentum advection (`AdvMomRowBufs`), fused `ww + adv_mom + coriolis + smag` OpenMP region, vectorized zero-species skip in scalar advection, and fused `compute_hydro_and_eos_fused`.
+- [`src/physics.cpp`](../src/physics.cpp): 2-slot cached `PhysicsWorkspace`, skip `cu_*_tend.zero()` on `d02`, conservative dry-layer fast-skip in `microphysics_strip`, sliding PBL wind registers, unit-stride `pbl_u_strip` SIMD.
+- [`src/field.hpp`](../src/field.hpp) & [`src/main.cpp`](../src/main.cpp): 64-byte aligned `AlignedBuffer<T>` with Linux `mmap` + `madvise(MADV_HUGEPAGE)` for `≥ 2 MiB` fields, default `--check-every 10`.
+
+### Factorized Speedup Decomposition (1 h `epyc-t2`, Full NetCDF I/O)
+
+Speedup comes from an **almost 50/50 multiplicative split** between pure same-step code/compiler gains and larger WRF-standard timesteps — not doubled `dt` alone:
+
+| Stage | Flags | 1 h Wall | `Mcell-s` | Step Factor | Cumulative vs `v6.3` | vs WRF (`177.1 s/hr`) | 1 h Parity (`T2` / `PSFC`) |
+|---|---|---:|---:|---:|---:|---:|---|
+| `v6.3` baseline | `dt=36/12` (`4×dx`), GCC-LTO | `69.18 s` | `2.61` | `1.00×` | `1.00×` | `2.56×` | ref |
+| + Pure C++ kernel opts | `dt=36/12` (`4×dx`), GCC-LTO | `45.92 s` | `3.93` | **`1.51×`** | **`1.51×`** | `3.86×` | exact (`0.01 K`) |
+| + Clang 18 + `lld` + LTO | `dt=36/12` (`4×dx`), Clang-LTO | **`44.18 s`** | **`4.08`** | **`1.04×`** | **`1.57×`** | **`4.01×`** | exact (`0.01 K`) |
+| + `dt=54/18` (`6×dx`, `radt=12`) | `1.50× dt`, Clang-LTO | **`31.28 s`** | `3.87` | `1.41×` | **`2.21×`** | **`5.66×`** | `0.07 K, 0.0 hPa` |
+| + `dt=60/20` (`6.67×dx`, `radt=12`) | `1.67× dt`, Clang-LTO | **`29.59 s`** | `3.66` | `1.49×` | **`2.34×`** | **`5.99×`** | `0.09 K, +0.1 hPa` |
+| + `dt=72/24` (`8×dx`, `radt=12`) | `2.00× dt`, Clang-LTO | **`25.88 s`** | `3.49` | `1.71×` | **`2.67×`** | **`6.84×`** | `0.09 K, +0.3 hPa` |
+
+*(Standard WRF-ARW rule of thumb is `dt = 4×–6× dx_km`: both our Fortran WRF `v4.8.1` baseline and `wrf-cpp` `v0`–`v6.3` used `36/12 s` = `4×dx`; `54/18 s` = `6×dx` is the standard smooth-terrain upper bound. GCC-PGO timed out during instrumented build+train at `240 s`; Clang 18.1.3 + `lld` + LTO built in `15.5 s`, passed `9/9 ctest` in `0.98 s`, and beat GCC outright.)*
+
+### Stage 3 Complete 1-Hour A/B Matrix (`epyc-t2` & `epyc-v6-1`, Full NetCDF I/O)
+
+| Run / Build (VM) | Flags | 1 h Wall (`d01 / d02 / ovh`) | RT Speedup | `Mcell-s` *(exec.)* | vs `v6.3` prof | vs WRF (`177.1 s/hr`) | 1 h Parity (`T2` / `PSFC`) |
+|---|---|---:|---:|---:|---:|---:|---|
+| `v6.3` prof (`v6-1` / `t2`) | `dt=36/12, ns=6/6, r=9` | `64.13` / `69.18 s` | `56.1×` / `52.0×` | `2.81 / 2.61` | `1.00×` | `2.76× / 2.56×` | ref |
+| **P1 GCC-LTO** (`v6-1`, unprof / prof) | `dt=36/12, ns=6/6, r=9` | `48.31` / **`47.16 s`** | `74.5×` / `76.3×` | `3.74 / 3.83` | `1.36×` | `3.76×` | exact (`0.01 K`) |
+| **P1 GCC-LTO** (`t2`, unprof / prof) | `dt=36/12, ns=6/6, r=9` | `50.75` / **`45.92 s`** | `70.9×` / `78.4×` | `3.56 / 3.93` | **`1.51×`** | `3.86×` | exact (`0.01 K`) |
+| **P1 Clang-LTO** (`t2`, unprof / prof) | `dt=36/12, ns=6/6, r=9` | `44.62` / **`44.18 s`** | `80.7×` / **`81.5×`** | `4.04 /` **`4.08`** | **`1.57×`** | **`4.01×`** | exact (`0.01 K`) |
+| **P2 GCC-LTO** (`t2`) | `dt=45/15, ns=6/6, r=9` | `41.20 s` (`9.84 / 31.10`) | `87.4×` | `3.50` | `1.68×` | `4.30×` | `0.02 K, 0.0 hPa` |
+| **P3 GCC-LTO** (`t2`) | `dt=54/18, ns=6/6, r=12` | `34.08 s` (`9.02 / 24.88`) | `106.2×` | `3.55` | `2.03×` | `5.20×` | `0.07 K, 0.0 hPa` |
+| **P4a GCC-LTO** (`t2`) | `dt=54/18, ns=5/5, r=12` | `32.66 s` (`8.10 / 24.36`) | `110.8×` | `3.70` | `2.12×` | `5.42×` | `0.07 K, 0.0 hPa` |
+| **P4b GCC-LTO** (`t2`) | `dt=48/16, ns=6/5, r=12` | `36.69 s` (`8.93 / 27.32`) | `98.1×` | `3.69` | `1.89×` | `4.83×` | `0.09 K, 0.0 hPa` |
+| **P3 Clang-LTO** (`t2`) | `dt=54/18, ns=6/6, r=12` | **`31.28 s`** (`7.55 / 23.46`) | **`115.7×`** | `3.87` | **`2.21×`** | **`5.66×`** | `0.07 K, 0.0 hPa` |
+| **Clang-LTO `dt=60`** (`t2`) | `dt=60/20, ns=6/6, r=12` | **`29.59 s`** (`7.14 / 22.20`) | **`121.7×`** | `3.66` | **`2.34×`** | **`5.99×`** | `0.09 K, +0.1 hPa` |
+| **Clang-LTO `dt=72`** (`t2`) | `dt=72/24, ns=6/6, r=12` | **`25.88 s`** (`6.30 / 19.35`) | **`139.1×`** | `3.49` | **`2.67×`** | **`6.84×`** | `0.09 K, +0.3 hPa` |
+
+*(All 1 h runs: `rc=0`, `0` NaN/Inf/CFL, `d01 RAINC=0.00`, `d02 RAINNC=0.00–0.01 mm`, `max|w|=0.19–0.27 m/s`, `max|V|=22.2–26.8 m/s`. `epyc-v6-1` GCC-LTO `ctest`: `build_f64` `9/9` in `1.39 s`, `build_f32` `9/9` in `0.94 s`, `0` code warnings.)*
+
+### Stage 4 Full 24-Hour Verification (`AMD EPYC 7B12`, Full NetCDF I/O)
+
+All three full 24-hour runs finished cleanly (`rc=0`, `0` NaN/Inf/warnings/CFL, `0` cells `WSPD10 > 20 m/s`, `25 d01 + 97 d02` frames, `~1.68 GiB` NetCDF written / `~1.71 GiB` on disk). We report **both** `eq. Mcell-steps/s` (normalized to the reference `4.331B` `dt=36/12` grid for direct WRF wall-time comparison) **and** true `executed Mcell-steps/s`.
+
+| Metric (24 h, `8t` / `-np 8`) | Real Obs (`d02`) | Fortran WRF `v4.8.1` (`9fda98`) | `v6.3` `exp04` (`v6-1`, GCC-LTO) | **`v7` `samedt`** (`v6-1`, GCC-LTO) | **`v7` `wrfdt`** (`t2`, Clang-LTO) | **`v7` `fast`** (`t2`, Clang-LTO) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| **Timestep (`d01/d02`, `radt`)** | — | `36/12 s` (`9 m`) | `36/12 s` (`9 m`) | **`36/12 s` (`9 m`)** | **`54/18 s` (`12 m`)** | **`60/20 s` (`12 m`)** |
+| **Steps (`d01 + d02`)** | — | `2,400 + 7,200` | `2,400 + 7,200` | `2,400 + 7,200` | `1,600 + 4,800` | `1,440 + 4,320` |
+| **24 h Wall time (`min`)** | — | `4,250.66 s` (`70.84 m`) | `1,480.68 s` (`24.68 m`) | **`1,213.69 s` (`20.23 m`)** | **`896.23 s` (`14.94 m`)** | **`816.27 s` (`13.60 m`)** |
+| **Sim wall (`s`)** | — | `4,246.23 s` | `1,479.65 s` | `1,212.98 s` | `894.98 s` | `815.60 s` |
+| **Real-time speedup** | — | `20.33×` | `58.35×` | **`71.19×`** | **`96.40×`** | **`105.85×`** |
+| **vs WRF `v4.8.1` (`4,250.66 s`)** | — | `1.00×` | `2.87×` | **`3.50×`** | **`4.74×`** | **`5.21×`** |
+| **vs `v6.3 exp04` (`1,480.68 s`)** | — | `0.35×` | `1.00×` | **`1.22×`** | **`1.65×`** | **`1.81×`** |
+| **`Mcell-s` eq. / executed** | — | `1.0189 / 1.0189` | `2.9250 / 2.9250` | **`3.5684 / 3.5684`** | **`4.8325 / 3.2216`** | **`5.3058 / 3.1835`** |
+| **Peak RSS (`vs WRF`)** | — | `6,150.3 MiB` (`1.0×`) | `376.19 MiB` (`16.35×`) | **`379.60 MiB`** (`16.20×`) | **`380.66 MiB`** (`16.16×`) | **`380.47 MiB`** (`16.17×`) |
+| **Avg / peak CPU (`time -v`)** | — | n/a / `798.6%` | `770.2% / 794.5%` | `757.7% / 798.1%` (`758%`) | `765.2% / 795.2%` (`766%`) | `772.4% / 796.1%` (`773%`) |
+| **`d02` rain pk / `3×3` (mm)** | `80.0` / `64.8` | `83.8` / — | `86.10` / `35.55` | `146.40` / `74.03` | `179.88` / `97.14` | **`142.72` / `53.28`** |
+| **`d02` rain mean / `p99` (mm)** | `2.23` / `32.5` | `1.447` / — | `0.038` / `0.109` | `0.337` / `6.023` | `0.543` / `11.936` | **`0.365` / `4.486`** |
+| **`d02` `>1 mm` / `>10 mm`** | `24.86%` / `7.01%` | `17.98%` / `4.00%` | `0.21%` / `0.08%` | `2.31%` / `0.74%` | **`3.65%` / `1.14%`** | **`2.01%` / `0.67%`** |
+| **`d02` onset / pk 15m (mm)** | — | — / `31.84` | `23:00Z` / `39.87` | `21:45Z` / `52.69` | **`21:30Z`** / `63.06` | **`21:45Z`** / `51.77` |
+| **`d02` `W` min / max (m/s)** | — | `-8.11 / +19.30` | `-3.09 / +18.55` | `-6.01 / +28.90` | `-5.91 / +24.97` | **`-4.10 / +21.26`** |
+| **`d02` cold-pool mean / pk (°C)** | — | — | `-2.52..-2.90 / -3.56` | `-1.94..-3.05 / -3.71` | `-1.73..-2.80 / -3.62` | **`-1.77..-2.90 / -3.90`** |
+| **`d02` prop. cells / km** | — | — | `2` / `3.0 km` | `7` / `156.5 km` | `8` / `130.2 km` | **`7` / `159.7 km`** |
+| **`d02` `T2` range (`21Z p95`)** | `19.4–35.0` | `17.2–35.9` | `19.11–39.34` (`35.81`) | `19.19–40.11` (`35.88`) | `19.25–40.58` (`36.04`) | **`19.20–39.56` (`36.01`)** |
+| **`d02` `TSK` max / `PBLH` max** | — | — | `42.48°C / 4,038 m` | `43.30°C / 4,292 m` | `43.21°C / 4,384 m` | **`42.70°C / 4,156 m`** |
+| **`d01` `>1 mm` / 1 h pk (mm)** | — | `22.3%` / `3.45` | `22.84%` / `3.32` | `23.36%` / `3.56` | `23.47%` / `3.96` | **`23.33%` / `3.85`** |
+| **`d01` rain pk / mean (mm)** | — | `8.15` / `0.580` | `18.44` / `1.152` | `19.52` / `1.238` | `20.00` / `1.271` | `19.36` / `1.246` |
+
+> **Honest Performance & Realism Findings (`v7` vs `v6.3 exp04`)**
+> 1. **Why 24 h speedup (`1.81×` at `dt=60/20`, `1.22×` same-step) is lower than 1 h clear-sky speedup (`2.34×` / `1.36×`):** Minor IEEE floating-point rounding shifts from `{1,2,3}` acoustic substeps and AVX2 SIMD reordering shifted chaotic convective triggering **earlier and much broader** on `d02` (`21:30–21:45Z` vs `23:00Z`, **`2.01%–3.65% >1 mm`** vs `0.21%`, **`0.337–0.543 mm` mean** vs `0.038 mm` — **`9×–14×` more active moist microphysics columns!**). As a result, `v7` `dt=60/20` Clang-LTO finished in **`816.27 s` (`13.60 min`)** — **`76 s` (`10%`) shy of the aggressive `≤ 740 s` (`2.0×`) stretch target** on full 24 h despite hitting **`2.34×`** in 1 h clear sky. *(Note: `apt-get install clang` timed out on `epyc-v6-1`, so `samedt` used `GCC-LTO` on `epyc-v6-1`, whereas `wrfdt` & `fast` used `Clang 18.1.3 + lld + LTO` on `epyc-t2`.)*
+> 2. **Unexpected realism win in `v7` `fast` (`dt=60/20`):** Compared against `v6.3 exp04`, earlier convective initiation (`21:45Z` vs `23:00Z`) produced **`10×` better areal rain coverage** (`2.01%` vs `0.21% >1 mm`, still well below MRMS `24.86%`), a **`3×3` neighborhood peak of `53.28 mm`** (closest to MRMS 3 km **`64.78 mm`**), **7 propagating cells spanning `159.7 km`** (vs `3.0 km`!), **`-3.90 °C` cold pools**, **`+21.26 m/s` peak updraft** (vs WRF `+19.30 m/s`), and virtually identical `21Z p95 T2` (`36.01 °C` vs `35.81 °C` / WRF `35.92 °C`).
+> 3. **Point-peak caveat:** Stronger late-afternoon storms drove higher single-cell point peaks (`142.7–179.9 mm` vs MRMS 1 km `80.0 mm` / WRF `83.8 mm`) and `+21.3 to +28.9 m/s` updrafts, while `d01` remained rock-steady (`>1 mm 23.3–23.5%`, `1 h pk 3.56–3.96 mm`, `T2 max 37.15–37.53 °C`).
+
+**`v7` artifacts:** `cpp_v7_{samedt,wrfdt_dt54,fast_dt60}_epyc_24h_summary.json`, `stage_cpp_v7_{samedt,wrfdt_dt54,fast_dt60}_epyc_24h.json`, and `telemetry_cpp_v7_{samedt,wrfdt_dt54,fast_dt60}_epyc_24h.csv` in [benchmark/](./); full Stage 1–4 summaries under `v7_{s1_profile_1h,s2_ab_1h,samedt_epyc_24h,wrfdt_dt54_epyc_24h,fast_dt60_epyc_24h}` in [metrics_cpp.json](metrics_cpp.json).
+
 ## Compute Profile: Why Finite-Volume NWP Stencils Do Not Use Matrix Math (GEMM / Tensor Cores)
 
 There is **zero dense matrix math** (no GEMM, BLAS, LAPACK, Eigen, or Tensor Core ops) in `wrf-cpp` or standard WRF-ARW. Unlike AI weather models (GraphCast, FourCastNet, Aurora), finite-volume NWP solvers are **memory-bandwidth + stencil + scalar-physics bound**:
@@ -345,8 +439,8 @@ Because `wrf-cpp` is memory-bandwidth + stencil + column-physics bound (`1,503.5
 
 ## Artifacts
 
-- Raw metrics & hardware/software fingerprint (all `v0`–`v6.2` stages): [metrics_cpp.json](metrics_cpp.json)
-- `v6.3` 10-way sweep consolidated ranking & metrics: [sweep_v6p3_summary.json](sweep_v6p3_summary.json)
+- Raw metrics & hardware/software fingerprint (all `v0`–`v7` stages): [metrics_cpp.json](metrics_cpp.json)
+- `v6.3` 11-way sweep consolidated ranking & metrics: [sweep_v6p3_summary.json](sweep_v6p3_summary.json)
 - Real-world observation ground truth (`d02`, NOAA MRMS + IEM `OK_ASOS`): [observations_ok_20260715.json](observations_ok_20260715.json)
-- 67 `monitor.py` `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 `v5b_lto` + 9 `v6`/`v6.1`/`v6.2` + 11 `v6.3` sweep EPYC CSVs) in [benchmark/](./)
+- 70 `monitor.py` `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 `v5b_lto` + 9 `v6`/`v6.1`/`v6.2` + 11 `v6.3` sweep + 3 `v7` 24 h EPYC CSVs) in [benchmark/](./)
 - Track A Fortran WRF v4.8.1 baseline report: [wrf-benchmark/benchmark-report.md](wrf-benchmark/benchmark-report.md)

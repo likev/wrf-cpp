@@ -6,6 +6,20 @@
 
 namespace wrf {
 
+/// Optional per-kernel wall-time profile accumulators (seconds, zero overhead when unused).
+struct StepProfile {
+    double dyn_init_s = 0.0;
+    double dyn_mom_cor_s = 0.0;
+    double dyn_smag_s = 0.0;
+    double dyn_acoustic_s = 0.0;
+    double dyn_scalar_adv_s = 0.0;
+    double dyn_ray_bdy_eos_s = 0.0;
+    double phys_rad_s = 0.0;
+    double phys_sfc_pbl_cu_mp_s = 0.0;
+    double check_finite_s = 0.0;
+    double io_s = 0.0;
+};
+
 /// Optional physics-tuning knobs (defaults match promoted v6.3 exp04).
 struct PhysicsTuning {
     bool pbl_cloud_cap = false;
@@ -176,6 +190,8 @@ struct RunConfig {
     int threads = 0;         ///< 0 = OpenMP default
     bool synthetic = false;  ///< Initialize standard atmosphere instead of reading wrfinput/wrfbdy
     bool no_io = false;      ///< Disable wrfout NetCDF output
+    bool profile = false;    ///< Collect and print per-kernel StepProfile breakdown
+    int check_every = 10;    ///< Finiteness check interval in steps (always checks step 0, history & final)
     std::string start_time_str = "2024-06-21_12:00:00";
 };
 

@@ -8,6 +8,10 @@
 #include <new>
 #include <utility>
 
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
+
 namespace wrf {
 
 #ifdef WRF_USE_FLOAT32
@@ -18,25 +22,25 @@ using Real = double;
 
 /// Cache-line alignment (bytes) for SIMD-friendly contiguous field allocations.
 inline constexpr std::size_t kFieldAlignment = 64;
+/// Threshold above which Linux allocations request Transparent Huge Pages (MADV_HUGEPAGE).
+inline constexpr std::size_t kHugepageThreshold = 2ULL * 1024ULL * 1024ULL;
 
 /// 64-byte aligned contiguous RAII storage for Kokkos-inspired field views.
+/// On Linux, allocations >= 2 MiB use anonymous mmap + MADV_HUGEPAGE to reduce TLB misses.
 template <typename T>
 class AlignedBuffer {
 public:
     AlignedBuffer() = default;
 
     explicit AlignedBuffer(std::size_t n) : size_(n) {
-        if (size_ > 0) {
-            data_ = static_cast<T*>(::operator new(size_ * sizeof(T), std::align_val_t{kFieldAlignment}));
-            std::memset(data_, 0, size_ * sizeof(T));
-        }
+        if (size_ > 0) allocate(size_, true);
     }
 
     ~AlignedBuffer() { release(); }
 
     AlignedBuffer(const AlignedBuffer& other) : size_(other.size_) {
         if (size_ > 0) {
-            data_ = static_cast<T*>(::operator new(size_ * sizeof(T), std::align_val_t{kFieldAlignment}));
+            allocate(size_, false);
             std::memcpy(data_, other.data_, size_ * sizeof(T));
         }
     }
@@ -52,9 +56,11 @@ public:
         return *this;
     }
 
-    AlignedBuffer(AlignedBuffer&& other) noexcept : data_(other.data_), size_(other.size_) {
+    AlignedBuffer(AlignedBuffer&& other) noexcept
+        : data_(other.data_), size_(other.size_), used_mmap_(other.used_mmap_) {
         other.data_ = nullptr;
         other.size_ = 0;
+        other.used_mmap_ = false;
     }
 
     AlignedBuffer& operator=(AlignedBuffer&& other) noexcept {
@@ -62,8 +68,10 @@ public:
             release();
             data_ = other.data_;
             size_ = other.size_;
+            used_mmap_ = other.used_mmap_;
             other.data_ = nullptr;
             other.size_ = 0;
+            other.used_mmap_ = false;
         }
         return *this;
     }
@@ -72,15 +80,13 @@ public:
         if (n == size_) return;
         release();
         size_ = n;
-        if (size_ > 0) {
-            data_ = static_cast<T*>(::operator new(size_ * sizeof(T), std::align_val_t{kFieldAlignment}));
-            std::memset(data_, 0, size_ * sizeof(T));
-        }
+        if (size_ > 0) allocate(size_, true);
     }
 
     void swap(AlignedBuffer& other) noexcept {
         std::swap(data_, other.data_);
         std::swap(size_, other.size_);
+        std::swap(used_mmap_, other.used_mmap_);
     }
 
     T* data() noexcept { return data_; }
@@ -88,16 +94,47 @@ public:
     std::size_t size() const noexcept { return size_; }
 
 private:
+    void allocate(std::size_t n, bool zero_init) {
+        const std::size_t bytes = n * sizeof(T);
+#if defined(__linux__)
+        if (bytes >= kHugepageThreshold) {
+            void* p = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (p != MAP_FAILED) {
+#if defined(MADV_HUGEPAGE)
+                (void)::madvise(p, bytes, MADV_HUGEPAGE);
+#endif
+                data_ = static_cast<T*>(p);
+                used_mmap_ = true;
+                return;  // Anonymous mmap pages are guaranteed zero-filled by kernel.
+            }
+        }
+#endif
+        data_ = static_cast<T*>(::operator new(bytes, std::align_val_t{kFieldAlignment}));
+        used_mmap_ = false;
+        if (zero_init) std::memset(data_, 0, bytes);
+    }
+
     void release() noexcept {
         if (data_) {
+#if defined(__linux__)
+            if (used_mmap_) {
+                ::munmap(data_, size_ * sizeof(T));
+            } else {
+                ::operator delete(data_, std::align_val_t{kFieldAlignment});
+            }
+#else
             ::operator delete(data_, std::align_val_t{kFieldAlignment});
+#endif
             data_ = nullptr;
             size_ = 0;
+            used_mmap_ = false;
         }
     }
 
     T* data_ = nullptr;
     std::size_t size_ = 0;
+    bool used_mmap_ = false;
 };
 
 /// Contiguous 1D aligned array (used for vertical coordinate arrays, soil layers).

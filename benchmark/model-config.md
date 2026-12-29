@@ -76,6 +76,24 @@ Complete reference for the nested 24-hour convective benchmark configuration sha
 | Lateral boundaries | Davies relaxation (`spec_bdy_width = 5`) | `d01`: specified from `wrfbdy_d01` (`specified = .true.`); `d02`: nested from `d01` (`specified = .false.`) |
 | Gravity wave drag (WRF) | `gwd_opt = 1` (`d01`), `0` (`d02`) | WRF baseline only |
 
+### Why `dt = 4×` to `6× dx_km` (CFL Stability Derivation)
+
+`9 km` / `3 km` is the **horizontal grid spacing (`dx`)**, while `dt` (seconds) follows WRF-ARW's **von Neumann / CFL stability limit** (Wicker & Skamarock 2002):
+
+| Rule | `d01` (`dx = 9 km`) | `d02` (`dx = 3 km`) | Notes |
+|---|---:|---:|---|
+| **`4 × dx_km`** | **`36 s`** | **`12 s`** | Conservative convective default — used by both our Fortran WRF `v4.8.1` baseline and `wrf-cpp` `v0`–`v6.3` (`9,600` steps/24 h) |
+| **`6 × dx_km`** | **`54 s`** | **`18 s`** | Standard WRF upper bound over smooth terrain (`1.5×` larger `dt`, `6,400` steps/24 h) |
+| `6.67 × dx_km` | `60 s` | `20 s` | Slightly above `6×dx` (`5,760` steps/24 h); viable in weak summer jets (`v7` test) |
+
+1. **Exact RK3 + 5th-order upwind limit:** 1D linear stability reaches $\text{Cr}_{\max} = u_{\max}\Delta t / \Delta x \approx 1.43$. In 3D diagonal flow, keeping per-axis $\text{Cr} \approx 0.6\text{–}1.0$ yields:
+   $$\Delta t \le \frac{\text{Cr} \cdot 1000}{u_{\max}} \cdot \Delta x_{\text{km}}$$
+2. **Real atmospheric speeds produce `4×`–`6× dx_km`:**
+   - Upper-level jet stream ($u_{\max} \approx 80\text{–}100\text{ m/s}$) at $\text{Cr} \approx 0.6$: $\frac{0.6 \times 1000}{100} \approx \mathbf{6 \times \Delta x_{\text{km}}}$.
+   - Steep terrain or intense deep convection ($w \approx 25\text{–}35\text{ m/s}$ across $\Delta z \approx 300\text{–}500\text{ m}$) calls for the tighter **`4 × dx_km`** margin.
+3. **Acoustic waves are split separately:** Sound waves ($c_s \approx 340\text{ m/s}$) would otherwise force $\Delta t \le 1.5\times\Delta x_{\text{km}}$, so WRF integrates them in fast **Klemp-Wilhelmson acoustic substeps** obeying $c_s\,\Delta t_s / \Delta x \le 1/\sqrt{2} \approx 0.707$.
+4. **Why `dt = 60/20 s` stays stable in July Oklahoma:** Weak summer winds ($\max|V| \approx 25\text{–}30\text{ m/s}$) keep horizontal $\text{Cr} \approx 0.20 \ll 1.2$, so the practical ceiling is **vertical updraft CFL** ($w\Delta t/\Delta z \approx 1$, guarded by `w_damping = 1`) and **physics-dynamics splitting accuracy** (avoiding drift between advection and microphysics).
+
 ---
 
 ## 5. Physics Suite Mapping (Fortran WRF `v4.8.1` vs `wrf-cpp` `v6.3` / `exp04` defaults)
