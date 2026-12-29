@@ -136,6 +136,22 @@ A standalone C++20 + OpenMP rewrite of the WRF-ARW non-hydrostatic convective we
 
 `v5b_lto` matches **`v4_gold`** virtually identically across the entire 24h run (`d01 PSFC` exact to `0.0 hPa`, `WSPD10` exact to `0.00 m/s`, `rain24h_p95` `71.64` vs `71.74 mm`) while achieving even closer agreement to **Fortran WRF v4.8.1** on `d02` convective storm coverage (**`18.6%` vs `18.0%` `>1 mm`**, **`4.09%` vs `4.00%` `>10 mm`**, `p95` **`7.35` vs `8.03 mm`**, peak 15-min burst **`34.76` vs `31.84 mm`**, peak updraft **`+11.37` vs `+19.30 m/s`**). The remaining qualitative gap is the quasi-stationary convective core (`430.2 mm` vs `83.8 mm` point peak on `d02`, `425.3 mm` vs `8.15 mm` on `d01`) because the simplified bulk cumulus/microphysics lacks moving cold-pool outflow dynamics.
 
+### Real-World Observation Ground Truth (`d02`, `2026-07-15 00Z–24Z`)
+
+Pulled for the exact `d02` bounding box (`34.12–36.88°N`, `99.19–95.81°W`, ~`306 × 306 km`) from **NOAA MRMS `MultiSensor_QPE_24H_Pass2`** (`276×338` = `93,288` valid 1-km gauge-corrected radar cells) and **IEM `OK_ASOS`** (`36` Oklahoma ASOS/AWOS airport stations inside `d02`, `7,386` OK rows total). Structured data: [observations_ok_20260715.json](observations_ok_20260715.json).
+
+| Metric (`d02`, `2026-07-15 00Z–24Z`) | Real Observations | Fortran WRF `v4.8.1` (3 km) | C++20 `wrf_cpp` `v5b_lto` EPYC (3 km) |
+| :--- | :--- | ---: | ---: |
+| **24h Rain Peak** | **`80.0 mm`** *(1 km MRMS at `34.99°N, 96.44°W`)*<br>**`64.8 mm`** *(MRMS avg to 3 km)*<br>*(ASOS gauge max: `16.8 mm` at `JWG`)* | **`83.8 mm`** | `430.0 mm` *(stationary core)* |
+| **24h Rain Mean** | **`2.23 mm`** *(MRMS)* / `1.31 mm` *(ASOS)* | `1.45 mm` | **`2.66 mm`** |
+| **24h Rain `p95` / `p99`** | **`13.50 mm` / `32.50 mm`** *(MRMS)* | `8.03 mm` | `7.31 mm` |
+| **Area `> 1 mm` / `> 10 mm`** | **`24.9%` / `7.0%`** *(MRMS; ASOS: `16.7%` / `5.6%`)* | `18.0%` / `4.0%` | `18.6%` / `4.1%` |
+| **`T2` min / max (°C)** | **`19.4 °C`** (`BVO`) / **`35.0 °C`** (`FDR`) | `17.2 °C` / **`35.9 °C`** *(+0.9 °C)* | **`19.3 °C`** / `41.1 °C` *(+6.1 °C)* |
+| **10m Wind Max (m/s)** | **`12.9 m/s`** sustained / **`16.0 m/s`** gust (`OUN`) | **`13.9 m/s`** | `9.7 m/s` |
+
+- **Fortran WRF `v4.8.1`** closely matched reality on peak rain (`83.8` vs `64.8–80.0 mm`), max `T2` (`35.9` vs `35.0 °C`), and peak wind (`13.9` vs `12.9–16.0 m/s`).
+- **`wrf_cpp` `v5b_lto`** already matches morning low `T2` (`19.3` vs `19.4 °C`), domain-mean rain (`2.66` vs `2.23 mm`), and rain footprint (`18.6%` vs `24.9% > 1 mm`). Its three gaps vs. real observations directly drive the [README roadmap](../README.md#roadmap--checklist-for-improving-local-convective-forecasting): 2-moment microphysics + cold pools (stationary `430 mm` peak & weaker `9.7 m/s` gusts) and Noah-MP evapotranspiration + RRTMGP radiation (`+6.1 °C` afternoon high bias). *(Point ASOS gauges miss localized convective cores between airports, explaining `16.8 mm` max at `JWG` vs `80.0 mm` on 1 km MRMS.)*
+
 ## Same-CPU (`AMD EPYC 7B12`) 1-Hour & 24-Hour Benchmarks: `wrf-cpp` `v5b_lto` vs Fortran WRF v4.8.1
 
 > [!NOTE]
@@ -184,5 +200,6 @@ Artifacts: `telemetry_cpp_v5b_lto_epyc_24h.csv`, `stage_cpp_v5b_lto_epyc_24h.jso
 ## Artifacts
 
 - Raw metrics & hardware/software fingerprint (all `v0`–`v5b` stages): [metrics_cpp.json](metrics_cpp.json)
+- Real-world observation ground truth (`d02`, NOAA MRMS + IEM `OK_ASOS`): [observations_ok_20260715.json](observations_ok_20260715.json)
 - 47 `monitor.py` 2-second `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 EPYC 7B12 CSVs) in [benchmark/](./)
 - Track A Fortran WRF v4.8.1 baseline report: [wrf-benchmark/benchmark-report.md](wrf-benchmark/benchmark-report.md)

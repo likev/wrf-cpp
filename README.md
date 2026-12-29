@@ -105,6 +105,7 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 ├── benchmark/
 │   ├── cpp-benchmark-report.md      # Full v0–v5b_lto vs Fortran WRF report
 │   ├── metrics_cpp.json             # Aggregated C++20 benchmark metrics
+│   ├── observations_ok_20260715.json # Real NOAA MRMS + IEM OK_ASOS ground truth
 │   ├── telemetry_*.csv              # 2s /proc CPU/RSS/disk telemetry CSVs
 │   ├── stage_*.json                 # Stage summaries (EPYC 7B12 runs)
 │   └── wrf-benchmark/               # Fortran WRF v4.8.1 baseline report & logs
@@ -117,7 +118,7 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 
 ## Roadmap / Checklist for Improving Local Convective Forecasting
 
-Prioritized improvements based on our 24-hour Oklahoma convective storm benchmark against Fortran WRF v4.8.1:
+Prioritized improvements based on our 24-hour Oklahoma convective storm benchmark against Fortran WRF v4.8.1 and real observations ([NOAA MRMS + IEM `OK_ASOS`](benchmark/observations_ok_20260715.json): `64.8–80.0 mm` peak rain, `35.0 °C` max `T2`, `12.9 m/s` sustained / `16.0 m/s` gust):
 
 ### 1. Physics Realism (Fix Stationary `430 mm` Core, `+5 °C` Warm Bias & `d01` Over-Rain)
 - [ ] **2-moment microphysics & cold-pool dynamics:** Port full Thompson or Morrison (tracking number concentrations alongside mass) for realistic drop-size spectra, sub-cloud rain evaporation, downdrafts, and propagating cold pools/gust fronts (fixes the stationary `430 mm` core vs WRF's propagating `83.8 mm`, and weaker peak updrafts/gusts).

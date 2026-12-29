@@ -1,0 +1,85 @@
+{
+  "case": "oklahoma_d02_20260715",
+  "window_utc": {
+    "start": "2026-07-15T00:00:00Z",
+    "end": "2026-07-16T00:00:00Z"
+  },
+  "d02_bbox": {
+    "lat_min": 34.12,
+    "lat_max": 36.88,
+    "lon_min": -99.19,
+    "lon_max": -95.81,
+    "approx_size_km": "306x306"
+  },
+  "mrms_qpe_24h": {
+    "product": "NOAA MRMS MultiSensor_QPE_24H_Pass2_00.00",
+    "source_s3_key": "CONUS/MultiSensor_QPE_24H_Pass2_00.00/20260716/MRMS_MultiSensor_QPE_24H_Pass2_00.00_20260716-000000.grib2.gz",
+    "grid_shape": [276, 338],
+    "resolution_deg": 0.01,
+    "valid_cells_1km": 93288,
+    "rain_peak_1km_mm": 80.0,
+    "rain_peak_3km_avg_mm": 64.78,
+    "rain_peak_location": {
+      "lat": 34.985,
+      "lon": -96.435
+    },
+    "rain_mean_mm": 2.23,
+    "rain_p95_mm": 13.5,
+    "rain_p99_mm": 32.5,
+    "pct_gt_1mm": 24.86,
+    "pct_gt_10mm": 7.01,
+    "pct_gt_25mm": 1.8
+  },
+  "iem_ok_asos": {
+    "source": "Iowa Environmental Mesonet (IEM) OK_ASOS network",
+    "total_ok_rows_fetched": 7386,
+    "stations_in_d02": 36,
+    "t2_min_c": 19.44,
+    "t2_min_station": "BVO",
+    "t2_max_c": 35.0,
+    "t2_max_station": "FDR",
+    "wind_sustained_max_ms": 12.86,
+    "wind_sustained_max_station": "OUN",
+    "wind_gust_max_ms": 15.95,
+    "wind_gust_max_station": "OUN",
+    "rain_mean_mm": 1.31,
+    "rain_max_mm": 16.77,
+    "rain_max_station": "JWG",
+    "top_10_precip_mm": [
+      {"station": "JWG", "rain_mm": 16.77},
+      {"station": "RVS", "rain_mm": 12.95},
+      {"station": "TIK", "rain_mm": 7.62},
+      {"station": "SNL", "rain_mm": 4.83},
+      {"station": "OKC", "rain_mm": 2.54},
+      {"station": "SRE", "rain_mm": 2.27},
+      {"station": "OKM", "rain_mm": 0.25},
+      {"station": "TUL", "rain_mm": 0.0},
+      {"station": "PWA", "rain_mm": 0.0},
+      {"station": "WDG", "rain_mm": 0.0}
+    ],
+    "pct_gt_1mm": 16.7,
+    "pct_gt_10mm": 5.6
+  },
+  "model_comparison_d02_24h": {
+    "fortran_wrf_v4_8_1": {
+      "rain_peak_mm": 83.8,
+      "rain_mean_mm": 1.447,
+      "rain_p95_mm": 8.03,
+      "pct_gt_1mm": 17.98,
+      "pct_gt_10mm": 4.0,
+      "t2_min_c": 17.15,
+      "t2_max_c": 35.92,
+      "wind_10m_max_ms": 13.86
+    },
+    "wrf_cpp_v5b_lto_epyc": {
+      "rain_peak_mm": 429.97,
+      "rain_mean_mm": 2.659,
+      "rain_p95_mm": 7.308,
+      "pct_gt_1mm": 18.59,
+      "pct_gt_10mm": 4.08,
+      "t2_min_c": 19.32,
+      "t2_max_c": 41.09,
+      "wind_10m_max_ms": 9.71
+    }
+  }
+}
