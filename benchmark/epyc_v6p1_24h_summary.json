@@ -1,0 +1,554 @@
+{
+  "meta": {
+    "name": "cpp_v6p1_epyc_24h",
+    "cmd": [
+      "./build/wrf_cpp",
+      "--input-dir",
+      "/content/wrf_cpp_v6/real_input",
+      "--output-dir",
+      "/content/wrf_cpp_v6/out_24h_v6p1",
+      "--hours",
+      "24",
+      "--threads",
+      "8"
+    ],
+    "cwd": "/content/wrf_cpp_v6",
+    "rc": 0,
+    "start_epoch": 1798524426.773,
+    "end_epoch": 1798525900.573,
+    "wall_s": 1473.7998,
+    "samples": 1470,
+    "interval_s": 1.0,
+    "num_procs_peak": 2,
+    "cpu_pct_avg_sampled": 773.49,
+    "cpu_pct_peak_sampled": 795.04,
+    "rss_kb_peak_sampled": 380860,
+    "rss_kb_peak": 385212,
+    "vms_kb_peak_sampled": 946636,
+    "io_read_bytes_max_sampled": 0,
+    "io_write_bytes_max_sampled": 1803354112,
+    "disk_used_bytes_end": 48692068352,
+    "disk_free_bytes_end": 193777233920,
+    "time_v": {
+      "user_s": 11394.89,
+      "sys_s": 12.1,
+      "pct_cpu": 773,
+      "elapsed_raw": "24:33.79",
+      "elapsed_s": 1473.79,
+      "max_rss_kb": 385212,
+      "major_page_faults": 0,
+      "minor_page_faults": 109934,
+      "vol_ctxt_switches": 8,
+      "invol_ctxt_switches": 800499,
+      "fs_inputs": 0,
+      "fs_outputs": 3579824,
+      "exit_status": 0
+    },
+    "telemetry_csv": "/content/wrf_cpp_v6/results/telemetry_cpp_v6p1_epyc_24h.csv",
+    "log_file": "/content/wrf_cpp_v6/results/cpp_v6p1_epyc_24h.log"
+  },
+  "sim_wall_s": 1473.25,
+  "warn_err_cfl_count": 0,
+  "step_stats": {
+    "d01": {
+      "n": 2400,
+      "sum_s": 348.0652,
+      "mean_s": 0.14503,
+      "median_s": 0.13095,
+      "min_s": 0.10163,
+      "p95_s": 0.22749,
+      "max_s": 0.79194
+    },
+    "d02": {
+      "n": 7200,
+      "sum_s": 1085.263,
+      "mean_s": 0.15073,
+      "median_s": 0.138,
+      "min_s": 0.10457,
+      "p95_s": 0.23153,
+      "max_s": 0.78114
+    }
+  },
+  "disk": {
+    "d01_files": 2,
+    "d01_bytes": 357743048,
+    "d02_files": 25,
+    "d02_bytes": 1473492020,
+    "total_bytes": 1831235068
+  },
+  "diagnostics": {
+    "d01": {
+      "domain": "d01",
+      "frames": 25,
+      "first_time": "2026-07-15_00:00:00",
+      "last_time": "2026-07-16_00:00:00",
+      "nan_inf": 0,
+      "cells_wspd10_gt_20": 0,
+      "T2_C_min": 17.37,
+      "T2_C_min_time": "2026-07-15_12:00:00",
+      "T2_C_max": 36.27,
+      "T2_C_max_time": "2026-07-15_21:00:00",
+      "T2_C_max_ji": [
+        38,
+        40
+      ],
+      "T2_21Z_dist": {
+        "min_c": 21.27,
+        "p50_c": 30.75,
+        "mean_c": 30.1,
+        "p95_c": 34.1,
+        "max_c": 36.27
+      },
+      "TSK_C_min": 15.98,
+      "TSK_C_max": 40.27,
+      "PSFC_hPa_min": 862.1,
+      "PSFC_hPa_max": 1015.88,
+      "WSPD10_max_ms": 11.37,
+      "WSPD10_max_time": "2026-07-16_00:00:00",
+      "W_min_ms": -0.32,
+      "W_min_time": "2026-07-15_16:00:00",
+      "W_max_ms": 0.73,
+      "W_max_time": "2026-07-16_00:00:00",
+      "PBLH_max_m": 3000.0,
+      "PBLH_max_time": "2026-07-15_18:00:00",
+      "SWDOWN_mean_peak_Wm2": 800.25,
+      "SWDOWN_mean_peak_time": "2026-07-15_18:00:00",
+      "SWDOWN_06Z": {
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "SWDOWN_18_19Z": [
+        {
+          "time": "2026-07-15_18:00:00",
+          "mean": 800.25,
+          "max": 963.04
+        },
+        {
+          "time": "2026-07-15_19:00:00",
+          "mean": 782.33,
+          "max": 988.72
+        }
+      ],
+      "GLW_min_mean_max_Wm2": [
+        0.0,
+        402.3,
+        477.5
+      ],
+      "HFX_min_max_Wm2": [
+        -68.4,
+        553.0
+      ],
+      "HFX_max_time": "2026-07-15_19:00:00",
+      "LvQFX_max_Wm2": 615.4,
+      "LvQFX_max_time": "2026-07-15_19:00:00",
+      "onset_1mm_accum_time": "2026-07-15_17:00:00",
+      "onset_2mm_interval_time": "2026-07-15_18:00:00",
+      "rainc_max_mm": 18.774,
+      "rainnc_max_mm": 1.315,
+      "rain24_max_mm": 19.178,
+      "rain24_max_ji": [
+        37,
+        72
+      ],
+      "rain24_3x3_mean_at_peak_mm": 17.545,
+      "rain24_peak_share_of_domain_pct": 0.224,
+      "rain24_mean_mm": 0.874,
+      "rain24_p95_mm": 6.293,
+      "rain24_p99_mm": 11.827,
+      "rain24_gt1mm_pct": 16.56,
+      "rain24_gt10mm_pct": 1.8,
+      "rain24_gt25mm_pct": 0.0,
+      "peak_interval_rain_mm": 3.779,
+      "peak_interval_rain_time": "2026-07-16_00:00:00",
+      "peak_interval_rain_ji": [
+        37,
+        76
+      ],
+      "propagation_n_bursts_ge2mm": 7,
+      "propagation_unique_peak_cells": 7,
+      "propagation_max_disp_km": 64.9,
+      "peak_track_sample": [
+        [
+          "2026-07-15_18:00:00",
+          33,
+          76,
+          2.55
+        ],
+        [
+          "2026-07-15_19:00:00",
+          35,
+          73,
+          2.79
+        ],
+        [
+          "2026-07-15_20:00:00",
+          36,
+          73,
+          2.97
+        ],
+        [
+          "2026-07-15_21:00:00",
+          36,
+          71,
+          3.14
+        ],
+        [
+          "2026-07-15_22:00:00",
+          37,
+          73,
+          3.38
+        ],
+        [
+          "2026-07-15_23:00:00",
+          39,
+          72,
+          3.65
+        ],
+        [
+          "2026-07-16_00:00:00",
+          37,
+          76,
+          3.78
+        ]
+      ],
+      "cold_pool_dips_sample": [],
+      "diurnal_t2_hourly": {
+        "00:00": {
+          "mean": 27.88,
+          "min": 20.64,
+          "max": 34.41
+        },
+        "01:00": {
+          "mean": 27.37,
+          "min": 21.51,
+          "max": 32.83
+        },
+        "02:00": {
+          "mean": 25.69,
+          "min": 21.26,
+          "max": 30.12
+        },
+        "03:00": {
+          "mean": 24.66,
+          "min": 21.22,
+          "max": 28.5
+        },
+        "04:00": {
+          "mean": 23.91,
+          "min": 21.26,
+          "max": 27.62
+        },
+        "05:00": {
+          "mean": 23.24,
+          "min": 20.61,
+          "max": 27.19
+        },
+        "06:00": {
+          "mean": 22.65,
+          "min": 19.91,
+          "max": 26.78
+        },
+        "07:00": {
+          "mean": 22.11,
+          "min": 19.28,
+          "max": 26.39
+        },
+        "08:00": {
+          "mean": 21.63,
+          "min": 18.74,
+          "max": 26.02
+        },
+        "09:00": {
+          "mean": 21.18,
+          "min": 18.15,
+          "max": 25.79
+        },
+        "10:00": {
+          "mean": 20.79,
+          "min": 17.8,
+          "max": 25.73
+        },
+        "11:00": {
+          "mean": 20.45,
+          "min": 17.55,
+          "max": 25.61
+        },
+        "12:00": {
+          "mean": 20.42,
+          "min": 17.37,
+          "max": 25.44
+        },
+        "13:00": {
+          "mean": 21.86,
+          "min": 18.76,
+          "max": 25.49
+        },
+        "14:00": {
+          "mean": 23.89,
+          "min": 19.76,
+          "max": 27.17
+        },
+        "15:00": {
+          "mean": 25.83,
+          "min": 20.67,
+          "max": 29.91
+        },
+        "16:00": {
+          "mean": 27.42,
+          "min": 21.32,
+          "max": 32.37
+        },
+        "17:00": {
+          "mean": 28.69,
+          "min": 21.51,
+          "max": 34.01
+        },
+        "18:00": {
+          "mean": 29.64,
+          "min": 21.91,
+          "max": 34.73
+        },
+        "19:00": {
+          "mean": 30.15,
+          "min": 21.62,
+          "max": 35.27
+        },
+        "20:00": {
+          "mean": 30.29,
+          "min": 21.75,
+          "max": 35.98
+        },
+        "21:00": {
+          "mean": 30.1,
+          "min": 21.27,
+          "max": 36.27
+        },
+        "22:00": {
+          "mean": 29.53,
+          "min": 21.37,
+          "max": 35.79
+        },
+        "23:00": {
+          "mean": 28.8,
+          "min": 21.03,
+          "max": 35.0
+        }
+      }
+    },
+    "d02": {
+      "domain": "d02",
+      "frames": 97,
+      "first_time": "2026-07-15_00:00:00",
+      "last_time": "2026-07-16_00:00:00",
+      "nan_inf": 0,
+      "cells_wspd10_gt_20": 0,
+      "T2_C_min": 19.18,
+      "T2_C_min_time": "2026-07-15_11:45:00",
+      "T2_C_max": 38.37,
+      "T2_C_max_time": "2026-07-15_21:00:00",
+      "T2_C_max_ji": [
+        16,
+        31
+      ],
+      "T2_21Z_dist": {
+        "min_c": 25.16,
+        "p50_c": 32.35,
+        "mean_c": 32.15,
+        "p95_c": 34.9,
+        "max_c": 38.37
+      },
+      "TSK_C_min": 17.95,
+      "TSK_C_max": 41.78,
+      "PSFC_hPa_min": 941.46,
+      "PSFC_hPa_max": 1001.68,
+      "WSPD10_max_ms": 8.41,
+      "WSPD10_max_time": "2026-07-15_00:00:00",
+      "W_min_ms": -0.38,
+      "W_min_time": "2026-07-15_19:15:00",
+      "W_max_ms": 0.48,
+      "W_max_time": "2026-07-15_21:00:00",
+      "PBLH_max_m": 3000.0,
+      "PBLH_max_time": "2026-07-15_19:30:00",
+      "SWDOWN_mean_peak_Wm2": 787.28,
+      "SWDOWN_mean_peak_time": "2026-07-15_18:15:00",
+      "SWDOWN_06Z": {
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "SWDOWN_18_19Z": [
+        {
+          "time": "2026-07-15_18:00:00",
+          "mean": 786.16,
+          "max": 937.08
+        },
+        {
+          "time": "2026-07-15_19:00:00",
+          "mean": 770.13,
+          "max": 948.82
+        }
+      ],
+      "GLW_min_mean_max_Wm2": [
+        0.0,
+        411.5,
+        488.3
+      ],
+      "HFX_min_max_Wm2": [
+        -55.8,
+        534.1
+      ],
+      "HFX_max_time": "2026-07-15_18:15:00",
+      "LvQFX_max_Wm2": 590.7,
+      "LvQFX_max_time": "2026-07-15_18:45:00",
+      "onset_1mm_accum_time": "",
+      "onset_2mm_interval_time": "",
+      "rainc_max_mm": 0.0,
+      "rainnc_max_mm": 0.241,
+      "rain24_max_mm": 0.241,
+      "rain24_max_ji": [
+        17,
+        98
+      ],
+      "rain24_3x3_mean_at_peak_mm": 0.159,
+      "rain24_peak_share_of_domain_pct": 1.056,
+      "rain24_mean_mm": 0.002,
+      "rain24_p95_mm": 0.002,
+      "rain24_p99_mm": 0.087,
+      "rain24_gt1mm_pct": 0.0,
+      "rain24_gt10mm_pct": 0.0,
+      "rain24_gt25mm_pct": 0.0,
+      "peak_interval_rain_mm": 0.062,
+      "peak_interval_rain_time": "2026-07-15_01:00:00",
+      "peak_interval_rain_ji": [
+        22,
+        77
+      ],
+      "propagation_n_bursts_ge2mm": 0,
+      "propagation_unique_peak_cells": 0,
+      "propagation_max_disp_km": 0.0,
+      "peak_track_sample": [],
+      "cold_pool_dips_sample": [],
+      "diurnal_t2_hourly": {
+        "00:00": {
+          "mean": 29.73,
+          "min": 24.46,
+          "max": 33.03
+        },
+        "01:00": {
+          "mean": 27.88,
+          "min": 23.45,
+          "max": 31.15
+        },
+        "02:00": {
+          "mean": 26.35,
+          "min": 23.0,
+          "max": 29.3
+        },
+        "03:00": {
+          "mean": 25.52,
+          "min": 22.6,
+          "max": 28.42
+        },
+        "04:00": {
+          "mean": 24.81,
+          "min": 22.23,
+          "max": 27.63
+        },
+        "05:00": {
+          "mean": 24.15,
+          "min": 21.91,
+          "max": 27.52
+        },
+        "06:00": {
+          "mean": 23.52,
+          "min": 21.61,
+          "max": 26.79
+        },
+        "07:00": {
+          "mean": 22.89,
+          "min": 21.27,
+          "max": 26.38
+        },
+        "08:00": {
+          "mean": 22.29,
+          "min": 20.88,
+          "max": 26.05
+        },
+        "09:00": {
+          "mean": 21.74,
+          "min": 20.29,
+          "max": 26.11
+        },
+        "10:00": {
+          "mean": 21.29,
+          "min": 19.78,
+          "max": 26.04
+        },
+        "11:00": {
+          "mean": 20.92,
+          "min": 19.37,
+          "max": 25.59
+        },
+        "12:00": {
+          "mean": 20.84,
+          "min": 19.21,
+          "max": 25.38
+        },
+        "13:00": {
+          "mean": 22.42,
+          "min": 20.78,
+          "max": 25.3
+        },
+        "14:00": {
+          "mean": 24.89,
+          "min": 21.54,
+          "max": 27.64
+        },
+        "15:00": {
+          "mean": 27.28,
+          "min": 22.46,
+          "max": 30.38
+        },
+        "16:00": {
+          "mean": 29.12,
+          "min": 24.99,
+          "max": 32.82
+        },
+        "17:00": {
+          "mean": 30.43,
+          "min": 25.26,
+          "max": 34.44
+        },
+        "18:00": {
+          "mean": 31.33,
+          "min": 25.76,
+          "max": 35.23
+        },
+        "19:00": {
+          "mean": 31.92,
+          "min": 25.69,
+          "max": 35.83
+        },
+        "20:00": {
+          "mean": 32.26,
+          "min": 25.57,
+          "max": 37.46
+        },
+        "21:00": {
+          "mean": 32.15,
+          "min": 25.16,
+          "max": 38.37
+        },
+        "22:00": {
+          "mean": 31.58,
+          "min": 25.18,
+          "max": 37.03
+        },
+        "23:00": {
+          "mean": 30.76,
+          "min": 24.81,
+          "max": 34.28
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "cpp_v6p1_epyc_build",
+  "cmd": [
+    "bash",
+    "build_f32_v6p1.sh"
+  ],
+  "cwd": "/content/wrf_cpp_v6",
+  "rc": 0,
+  "start_epoch": 1798524349.288,
+  "end_epoch": 1798524367.898,
+  "wall_s": 18.6106,
+  "samples": 19,
+  "interval_s": 1.0,
+  "num_procs_peak": 21,
+  "cpu_pct_avg_sampled": 73.8,
+  "cpu_pct_peak_sampled": 199.39,
+  "rss_kb_peak_sampled": 363408,
+  "rss_kb_peak": 363408,
+  "vms_kb_peak_sampled": 504016,
+  "io_read_bytes_max_sampled": 0,
+  "io_write_bytes_max_sampled": 14221312,
+  "disk_used_bytes_end": 46785355776,
+  "disk_free_bytes_end": 195683946496,
+  "time_v": {
+    "user_s": 33.84,
+    "sys_s": 1.16,
+    "pct_cpu": 188,
+    "elapsed_raw": "0:18.60",
+    "elapsed_s": 18.6,
+    "max_rss_kb": 203964,
+    "major_page_faults": 2,
+    "minor_page_faults": 432905,
+    "vol_ctxt_switches": 248,
+    "invol_ctxt_switches": 209,
+    "fs_inputs": 0,
+    "fs_outputs": 29512,
+    "exit_status": 0
+  },
+  "telemetry_csv": "results/telemetry_cpp_v6p1_epyc_build.csv",
+  "log_file": "results/build_f32_v6p1_mon.log"
+}

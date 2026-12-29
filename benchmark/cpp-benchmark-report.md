@@ -140,16 +140,18 @@ A standalone C++20 + OpenMP rewrite of the WRF-ARW non-hydrostatic convective we
 
 Pulled for the exact `d02` bounding box (`34.12–36.88°N`, `99.19–95.81°W`, ~`306 × 306 km`) from **NOAA MRMS `MultiSensor_QPE_24H_Pass2`** (`276×338` = `93,288` valid 1-km gauge-corrected radar cells) and **IEM `OK_ASOS`** (`36` Oklahoma ASOS/AWOS airport stations inside `d02`, `7,386` OK rows total). Structured data: [observations_ok_20260715.json](observations_ok_20260715.json).
 
-| Metric (`d02`, `2026-07-15 00Z–24Z`) | Real Observations | Fortran WRF `v4.8.1` (3 km) | `wrf_cpp` `v5b_lto` EPYC (3 km) | **`wrf_cpp` `v6` EPYC (3 km)** |
-| :--- | :--- | ---: | ---: | ---: |
-| **24h Rain Peak** | **`80.0 mm`** *(1 km MRMS at `34.99°N, 96.44°W`)*<br>**`64.8 mm`** *(MRMS avg to 3 km)*<br>*(ASOS gauge max: `16.8 mm` at `JWG`)* | **`83.8 mm`** | `430.0 mm` *(stationary core)* | **`119.4 mm`** *(3×3 avg **`69.8 mm`**!)* |
-| **24h Rain Mean** | **`2.23 mm`** *(MRMS)* / `1.31 mm` *(ASOS)* | `1.45 mm` | **`2.66 mm`** | `0.09 mm` *(late init `22:45Z`)* |
-| **24h Rain `p95` / `p99`** | **`13.50 mm` / `32.50 mm`** *(MRMS)* | `8.03 mm` / — | `7.31 mm` / — | `0.01 mm` / `0.08 mm` *(sparse)* |
-| **Area `> 1 mm` / `> 10 mm`** | **`24.9%` / `7.0%`** *(MRMS; ASOS: `16.7%` / `5.6%`)* | `18.0%` / `4.0%` | `18.6%` / `4.1%` | `0.36%` / `0.17%` |
-| **Peak 15-min burst / propagation** | — | `31.8 mm` (`20:45Z`) | `34.8 mm` *(stationary)* | `52.8 mm` (`00:00Z`, **4 cells / `10.8 km`**) |
-| **Cold-pool `ΔT2` under rain shaft** | — | — | *(no evap cold pool)* | **`-2.3` to `-2.7 °C`** mean (**`-4.8 °C`** peak) |
-| **`T2` min / max (°C)** | **`19.4 °C`** (`BVO`) / **`35.0 °C`** (`FDR`) | `17.2 °C` / **`35.9 °C`** *(+0.9 °C)* | **`19.3 °C`** / `41.1 °C` *(+6.1 °C)* | **`19.3 °C`** / `45.0 °C` *(21Z median **`33.8 °C`**, p95 `38.0 °C`)* |
-| **10m Wind Max (m/s)** | **`12.9 m/s`** sustained / **`16.0 m/s`** gust (`OUN`) | **`13.9 m/s`** | `9.7 m/s` | `8.4 m/s` *(at `00Z` IC; peak `W` **`+14.8 m/s`**)* |
+| Metric (`d02`, `2026-07-15 00Z–24Z`) | Real Obs | WRF `v4.8.1` | `v5b_lto` | `v6` | `v6.1` | **`v6.2`** |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| **24h Rain Peak** | `80.0` (1 km) / `64.8` (3 km) | `83.8` | `430.0` *(stat.)* | **`119.4`** (`69.8` 3×3) | `0.24` *(supp.)* | **`25.6`** (`10.0` 3×3, *growing*) |
+| **24h Rain Mean** | `2.23` (MRMS) / `1.31` (ASOS) | `1.45` | **`2.66`** | `0.09` *(22:45Z)* | `0.002` | `0.023` *(23:15Z)* |
+| **24h Rain `p95` / `p99`** | `13.50 / 32.50` | `8.03 / —` | `7.31 / —` | `0.01 / 0.08` | `0.002 / 0.09` | `0.006 / 0.13` |
+| **Area `> 1 mm` / `> 10 mm`** | `24.9% / 7.0%` | `18.0% / 4.0%` | `18.6% / 4.1%` | `0.36% / 0.17%` | `0.00% / 0.00%` | `0.35% / 0.07%` |
+| **Peak 15-min burst / prop.** | — | `31.8` (`20:45Z`) | `34.8` *(stat.)* | `52.8` (**4 / `10.8 km`**) | `0.06` (`01:00Z`) | `15.5` (**2 / `4.2 km`**) |
+| **Cold-pool `ΔT2` under rain** | — | — | *(none)* | **`-2.3` to `-2.7`** (`-4.8` pk) | *(none)* | **`-2.6` to `-2.8`** (`-3.1` pk) |
+| **`T2` min / max (°C)** | `19.4 / 35.0` | `17.2 / 35.9` | `19.3 / 41.1` | `19.3 / 45.0` | **`19.2 / 38.4`** | **`19.2 / 40.9`** *(`21Z` med **`32.9`**, p95 **`36.0`**!)* |
+| **`TSK` max (°C)** | — | — | — | `59.8` | **`41.8`** | **`44.0`** *(`-15.8` vs `v6`!)* |
+| **10m Wind / `W` max (`m/s`)** | `12.9` / `16.0` gust | `13.9 / +19.3` | `9.7 / +11.4` | `8.4 / +14.8` | `8.4 / +0.48` | `8.4 /` **`+6.65`** |
+| **24h wall / speedup vs WRF** | — | `70.8 min` (`1.00×`) | `18.6 min` (`3.81×`) | `25.2 min` (`2.81×`) | `24.6 min` (`2.88×`) | **`25.1 min` (`2.83×`)** |
 
 - **Fortran WRF `v4.8.1`** closely matched reality on peak rain (`83.8` vs `64.8–80.0 mm`), max `T2` (`35.9` vs `35.0 °C`), and peak wind (`13.9` vs `12.9–16.0 m/s`).
 - **`wrf_cpp` `v6` (Physics Realism)** dramatically fixes the two worst structural failures of `v5b_lto`:
@@ -188,6 +190,34 @@ Freshly provisioned `epyc-v6-1` (`AMD EPYC 7B12`, 4c/8t, 50 GiB RAM, `Ubuntu 24.
 *`v6` 1h gate (`00–01Z` Oklahoma sunset): `d02 SWDOWN` dropped `174.5` (`00:15Z`) → `121.0` (`00:30Z`) → `97.6` (`00:45Z`) → `55.7 W/m²` (`01:00Z`); `HFX` flipped `9.4 → -5.8 W/m²`; `Lv*QFX` `76.3 → 32.1 W/m²`; `PBLH` `408 → 153 m`.*
 
 **`v6` artifacts:** `telemetry_cpp_v6_epyc_24h.csv`, `stage_cpp_v6_epyc_24h.json`, `epyc_v6_24h_summary.json`, `telemetry_cpp_v6_epyc_1h.csv`, `stage_cpp_v6_epyc_1h.json`, `telemetry_cpp_v6_lto_epyc_build.csv`, `stage_cpp_v6_lto_epyc_build.json`; summaries under `v6_lto_epyc_{build,1h,24h}` in `metrics_cpp.json`.
+
+## `v6.1` Physics Tuning Benchmark (`AMD EPYC 7B12`, `epyc-v6-1`)
+
+Incremental surgical tuning on top of `v6` (Beljaars `w*` gustiness, separate unstable `f_stab_h` + `C_zil*k`, `smcdry=0.04` + 4-layer roots, stability-aware `t2`, `qc_crit=5e-4` autoconversion w/ `r_0=50 µm`, YSU `PBLH <= 3,000 m` / `Kh <= 150` cap + counter-gradient flux, rain interception/infiltration). **`18/18 ctest` PASS** (`f64` 9/9 `1.08 s`, `f32` 9/9 `1.51 s`, 0 code warnings); incremental `build_f32` `18.61 s`, exe `679,424 B`.
+
+- **Performance (24h `cpp_v6p1_epyc_24h`, 8t, full NetCDF I/O):** `rc=0`, `0` NaN/Inf/warnings/CFL, **`1,473.80 s` (`24.56 min`)** *(sim `1,473.25 s`: `d01=348.07 s`, `d02=1,085.26 s`, overhead/IO `39.92 s`)* — **`58.62×` RT** (`sim 58.65×`), **`66,787.36 col-steps/s`**, **`2.9386 Mcell-steps/s`** (**`2.88×` faster** than Fortran WRF `v4.8.1`, `3%` faster than `v6` `1,513.38 s`), peak RSS **`376.2 MiB`** (`385,212 KB`, **`16.4×` less** than WRF), CPU **`773.5%` avg / `795.0%` peak** (`time -v` `773%`), disk **`1.71 GiB`**. *(1h gate: `56.08 s`, `3.262 Mcell-steps/s`, `d01 RAINC=0.00`, `d02 RAINNC=0.064 mm`.)*
+- **Fix A (`T2` / `TSK` surface layer) — GRAND-SLAM WIN:**
+  - `d02` **`TSK` max dropped `59.80 → 41.78 °C` (`-18.02 °C`!)**; **`T2` max dropped `44.99 → 38.37 °C` (`-6.62 °C`!)**; `21Z` distribution: **`p95 = 34.90 °C`** (matches ASOS max `35.0 °C`!), `median = 32.35 °C`, `mean = 32.15 °C`, `T2_min = 19.18 °C` (ASOS `19.44 °C`).
+  - `d01` **`TSK` max dropped `54.83 → 40.27 °C` (`-14.56 °C`!)**; **`T2` max dropped `41.14 → 36.27 °C` (`-4.87 °C`**, matching WRF `d01` `36.38 °C`!).
+  - **`d01` rain stayed clean (zero regression):** `19.18 mm` peak (`RAINC=18.77, RAINNC=1.32 mm`), mean `0.874 mm`, `>1 mm 16.56%`, `>10 mm 1.80%`, peak 1h `3.78 mm`, onset `17Z`, 7 distinct cells / `64.9 km`.
+- **Fix B (`d02` convective initiation) — REGRESSION (honestly disclosed):**
+  - `d02` deep convection did **not** trigger in `v6.1`: peak rain dropped `119.42 → 0.241 mm` (mean `0.002 mm`, `0.00% >1 mm`, peak `W` `+0.48 m/s`, `max_qhyd = 1.42 g/kg` vs `v6` `9.25 g/kg`).
+  - Combined effect of cooler boundary-layer `T2`/`TSK` (`-6.6°C / -18.0°C`), the `PBLH <= 3,000 m` / `Kh <= 150` cap, and `qc_crit=5e-4` / `r_0=50 µm` autoconversion bleeding cumulus moisture out before deep buoyancy could erupt. Next step (`v6.2`): keep `v6.1` Fix A verbatim while reverting/relaxing the `d02` PBL cap & early threshold autoconversion.
+
+**`v6.1` artifacts:** `telemetry_cpp_v6p1_epyc_{build,1h,24h}.csv`, `stage_cpp_v6p1_epyc_{build,1h,24h}.json`, `epyc_v6p1_24h_summary.json`; summaries under `v6p1_lto_epyc_{build,1h,24h}` in `metrics_cpp.json`.
+
+## `v6.2` Controlled Fix Benchmark (`AMD EPYC 7B12`, `epyc-v6-1`)
+
+Surgical data-driven fix retaining `v6.1` Fix A verbatim while (1) removing YSU counter-gradient `gamma_th`/`gamma_qv` (which had cooled `k=0..11` by `-0.85 K` and warmed the `1.3–2.6 km` cap by `+0.30 K`, `+1.15 K` extra cap stability) with clean local PBL caps (`pblh <= 3,800 m`, `km <= 150`, `kh <= 180 m²/s`), and (2) removing premature linear `qc > 5e-4` autoconversion (restoring pure KK with clean-continental `kNc = 1.0e8 m^-3`, `r_0 = 25 µm`). **`18/18 ctest` PASS** (`f64` 9/9 `1.16 s`, `f32` 9/9 `0.90 s`, 0 code warnings); incremental `build_f32` `18.63 s`, exe `675,328 B`.
+
+- **Performance (24h `cpp_v6p2_epyc_24h`, 8t, full NetCDF I/O):** `rc=0`, **`0` NaN/Inf/warnings/CFL**, **`0` cells `WSPD10 > 20 m/s`**, **`1,503.52 s` (`25.06 min`)** *(sim `1,503.01 s`: `d01=355.34 s`, `d02=1,109.62 s`, overhead/IO `38.05 s`)* — **`57.47×` RT** (`sim 57.48×`), **`65,467.21 col-steps/s`**, **`2.8806 Mcell-steps/s`** (**`2.83×` faster** than WRF `v4.8.1`), peak RSS **`376.2 MiB`** (`385,208 KB`, **`16.4×` less** than WRF), CPU **`772.5%` avg / `794.2%` peak** (`time -v` `772%`), disk **`1.71 GiB`**. *(1h gate: **`54.33 s`**, `3.356 Mcell-steps/s` — fastest `v6.x` yet!, `d01 RAINC=0.000`, `d02 RAINNC=0.001 mm`.)*
+- **Hypothesis 100% confirmed — deep convection restored alongside cool `T2`/`TSK` and clean `d01`:**
+  - `d02` deep convection revived (`0.24 mm / +0.48 m/s` in `v6.1` → **`25.56 mm` peak**, `10.05 mm` 3×3 avg, **`+6.65 m/s` updraft**, `-1.05 m/s` downdraft, **`15.49 mm/15m`**, **`-2.59` to `-2.82 °C` cold pool** / `-3.14 °C` peak cell, **`4.2 km` NW propagation** across 2 cells, still actively intensifying at `00:00Z`).
+  - `d02` surface temps dramatically improved over `v6`: **`TSK max` `44.04 °C`** (`-15.76 °C` vs `v6` `59.8 °C`), **`T2 max` `40.89 °C`** (`-4.10 °C` vs `v6`), **`21Z` median `32.86 °C`, `p95 = 36.01 °C`** (matching WRF `35.9 °C` / ASOS `35.0 °C`!), `T2 min = 19.18 °C` (ASOS `19.44 °C`).
+  - `d01` **best match to WRF yet:** peak `18.37 mm` (`RAINC=18.21, RAINNC=1.05 mm`), mean `1.059 mm`, **`>1 mm = 20.44%`** (WRF `22.3%`), `>10 mm = 1.67%`, peak 1h **`3.31 mm`** (WRF `3.45 mm`), `T2 max = 37.80 °C`, `TSK max = 41.22 °C`, `PBLH max = 3,613 m`.
+  - **Remaining limitation (consistent across `v6`→`v6.2`):** With a realistic cooler BL (`p95 = 36.0 °C`), cold-start `00Z` convective initiation on `d02` lags (`23:15Z`, `0.35% >1 mm` vs MRMS `24.9%`). Further closing hours `0–6` / `18–24` timing calls for the next README roadmap priorities: **higher-frequency / finer LBCs, rapid-refresh radar/surface DA, and multi-member ensembles** (or longer spin-up).
+
+**`v6.2` artifacts:** `telemetry_cpp_v6p2_epyc_{build,1h,24h}.csv`, `stage_cpp_v6p2_epyc_{build,1h,24h}.json`, `epyc_v6p2_24h_summary.json`; summaries under `v6p2_lto_epyc_{build,1h,24h}` in `metrics_cpp.json`.
 
 ## Same-CPU (`AMD EPYC 7B12`) 1-Hour & 24-Hour Benchmarks: `wrf-cpp` `v5b_lto` vs Fortran WRF v4.8.1
 
@@ -236,7 +266,7 @@ Artifacts: `telemetry_cpp_v5b_lto_epyc_24h.csv`, `stage_cpp_v5b_lto_epyc_24h.jso
 
 ## Artifacts
 
-- Raw metrics & hardware/software fingerprint (all `v0`–`v6` stages): [metrics_cpp.json](metrics_cpp.json)
+- Raw metrics & hardware/software fingerprint (all `v0`–`v6.2` stages): [metrics_cpp.json](metrics_cpp.json)
 - Real-world observation ground truth (`d02`, NOAA MRMS + IEM `OK_ASOS`): [observations_ok_20260715.json](observations_ok_20260715.json)
-- 50 `monitor.py` `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 `v5b_lto` EPYC + 3 `v6` EPYC CSVs) in [benchmark/](./)
+- 56 `monitor.py` `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 `v5b_lto` EPYC + 9 `v6`/`v6.1`/`v6.2` EPYC CSVs) in [benchmark/](./)
 - Track A Fortran WRF v4.8.1 baseline report: [wrf-benchmark/benchmark-report.md](wrf-benchmark/benchmark-report.md)

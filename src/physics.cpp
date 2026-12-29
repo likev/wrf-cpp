@@ -829,40 +829,66 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
     const Real theta_s = tsk / pi_0;
     const Real rib = (kG / std::max(static_cast<Real>(200.0), theta_a)) * (theta_a - theta_s) *
                      z_1 / (ws * ws);
-    Real f_stab = kR1;
+    Real f_stab_m = kR1;
+    Real f_stab_h = kR1;
     if (rib < kR0) {
         const Real mrib = -rib;
-        f_stab = kR1 + static_cast<Real>(9.4) * mrib /
-                           (kR1 + static_cast<Real>(7.5) * c_dmn * sqrt_r(mrib * z_1 / z0));
-        f_stab = std::min(f_stab, static_cast<Real>(3.0));
+        f_stab_m = std::min(static_cast<Real>(1.8),
+                            kR1 + static_cast<Real>(9.4) * mrib /
+                                      (kR1 + static_cast<Real>(7.5) * c_dmn *
+                                                 sqrt_r(mrib * z_1 / z0)));
     } else {
         const Real d = kR1 + static_cast<Real>(4.7) * rib;
-        f_stab = std::max(static_cast<Real>(0.1), kR1 / (d * d));
+        f_stab_m = std::max(static_cast<Real>(0.1), kR1 / (d * d));
+        f_stab_h = f_stab_m;
     }
-    const Real c_m = c_dmn * f_stab;
+    const Real c_m = c_dmn * f_stab_m;
     const Real ust = clamp_r(sqrt_r(c_m) * ws, static_cast<Real>(0.02), static_cast<Real>(5.0));
     s.ust(j, i) = ust;
 
-    // Zilitinkevich thermal roughness z0h < z0 (giving realistic c_h < c_m).
+    // WRF Zilitinkevich thermal roughness z0h with von Karman factor (C_zil * k = 0.04).
     constexpr Real nu_air = static_cast<Real>(1.5e-5);
-    const Real k_B = is_water ? kR0
-                              : clamp_r(static_cast<Real>(0.1) * sqrt_r(ust * z0 / nu_air),
-                                        static_cast<Real>(0.5), static_cast<Real>(4.0));
+    const Real k_B = is_water
+                         ? kR0
+                         : clamp_r(static_cast<Real>(0.1) * kVonKarman * sqrt_r(ust * z0 / nu_air),
+                                   static_cast<Real>(0.2), static_cast<Real>(2.0));
     const Real z0h = std::max(static_cast<Real>(1.0e-5), z0 * exp_r(-k_B));
     const Real log_zh = log_r(z_1 / z0h + kR1);
     const Real c_dhn =
         clamp_r((kVonKarman * kVonKarman) / (log_zm * log_zh), static_cast<Real>(3.0e-4),
                 static_cast<Real>(0.03));
-    const Real c_h = std::min(c_m, c_dhn * f_stab);
-    const Real r_a = kR1 / std::max(c_h * ws, static_cast<Real>(1.0e-4));
+    if (rib < kR0) {
+        const Real mrib = -rib;
+        f_stab_h = std::min(static_cast<Real>(3.5),
+                            kR1 + static_cast<Real>(15.0) * mrib /
+                                      (kR1 + static_cast<Real>(7.5) * c_dhn *
+                                                 sqrt_r(mrib * z_1 / z0)));
+    }
+    const Real c_h = c_dhn * f_stab_h;
+
+    // Beljaars (1995) free-convection gustiness w* for scalar transfer under calm unstable heating.
+    Real w_star = kR0;
+    if (tsk > T_a) {
+        const Real hfx_prev = s.hfx(j, i);
+        const Real wt_sfc =
+            std::max(hfx_prev / (rho_0 * kCp), static_cast<Real>(0.002) * (tsk - T_a));
+        const Real pblh_eff =
+            clamp_r(s.pblh(j, i), static_cast<Real>(300.0), static_cast<Real>(2500.0));
+        w_star = clamp_r(static_cast<Real>(std::cbrt(
+                             std::max(0.0, static_cast<double>((kG / T_a) * wt_sfc * pblh_eff)))),
+                         kR0, static_cast<Real>(2.8));
+    }
+    const Real wg = static_cast<Real>(1.2) * w_star;
+    const Real u_eff = std::max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0 + wg * wg));
+    const Real r_a = kR1 / std::max(c_h * u_eff, static_cast<Real>(1.0e-4));
 
     const Real qs_s = qsat_from_es(p_0, es_water(tsk));
-    const Real d_h = rho_0 * kCp * c_h * ws;
+    const Real d_h = rho_0 * kCp * c_h * u_eff;
 
     if (is_water) {
         s.hfx(j, i) =
             clamp_r(d_h * (tsk - T_a), static_cast<Real>(-500.0), static_cast<Real>(1200.0));
-        s.qfx(j, i) = clamp_r(rho_0 * c_h * ws * (qs_s - qv_a), static_cast<Real>(-5e-4),
+        s.qfx(j, i) = clamp_r(rho_0 * c_h * u_eff * (qs_s - qv_a), static_cast<Real>(-5e-4),
                               static_cast<Real>(1e-3));
         return;
     }
@@ -883,12 +909,17 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
         cond_w[k] = static_cast<Real>(5.0e-7);
     }
 
-    // 3-pathway ET coefficients
+    // 3-pathway ET coefficients (Noah SMCDRY bare-soil FXEXP=1.5 + 4-layer deep roots).
     const Real lai_eff = (f_veg > kR0) ? std::max(static_cast<Real>(0.2), s.lai(j, i)) : kR0;
-    const Real beta_soil = clamp_r((smois[0] - smcwlt) * inv_avail, kR0, kR1);
-    const Real w0 = beta_soil;
+    constexpr Real smcdry = static_cast<Real>(0.04);
+    const Real beta_soil =
+        pow_r(clamp_r((smois[0] - smcdry) / std::max(static_cast<Real>(0.05), smcref - smcdry),
+                      kR0, kR1),
+              static_cast<Real>(1.5));
+    const Real w0 = clamp_r((smois[0] - smcwlt) * inv_avail, kR0, kR1);
     const Real w1 = clamp_r((smois[1] - smcwlt) * inv_avail, kR0, kR1);
     const Real w2 = clamp_r((smois[2] - smcwlt) * inv_avail, kR0, kR1);
+    const Real w3 = clamp_r((smois[3] - smcwlt) * inv_avail, kR0, kR1);
 
     const Real albedo_raw = s.albedo(j, i);
     const Real albedo = (albedo_raw > static_cast<Real>(0.02))
@@ -910,8 +941,8 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
         const Real s_rad = static_cast<Real>(0.004) * swdn;
         const Real f1 = clamp_r((s_rad + static_cast<Real>(0.005)) / (s_rad + kR1),
                                 static_cast<Real>(0.02), kR1);
-        const Real f2 = clamp_r(static_cast<Real>(0.15) * w0 + static_cast<Real>(0.35) * w1 +
-                                    static_cast<Real>(0.50) * w2,
+        const Real f2 = clamp_r(static_cast<Real>(0.10) * w0 + static_cast<Real>(0.25) * w1 +
+                                    static_cast<Real>(0.35) * w2 + static_cast<Real>(0.30) * w3,
                                 kR0, kR1);
         const Real dT_opt = static_cast<Real>(298.0) - T_a;
         const Real f3 = clamp_r(kR1 - static_cast<Real>(0.0016) * dT_opt * dT_opt,
@@ -928,7 +959,7 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
 
     const Real eff_beta =
         (kR1 - f_veg) * beta_soil + f_veg * (kR1 - f_wet) * trans_fac + f_veg * f_wet;
-    const Real q_pot_0 = rho_0 * c_h * ws * (qs_s - qv_a);
+    const Real q_pot_0 = rho_0 * c_h * u_eff * (qs_s - qv_a);
     const Real qfx_0 = (q_pot_0 > kR0) ? (eff_beta * q_pot_0) : q_pot_0;
 
     // Linearized implicit skin energy balance (H, Lv*E via Clausius-Clapeyron, LW_up, G)
@@ -941,14 +972,14 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
     constexpr Real c_sfc = static_cast<Real>(2.0e4);
     const Real d_lw = static_cast<Real>(4.0) * emiss * kSigmaSB * tsk2 * tsk;
     const Real dqsat_dT = kLv * qs_s / (kRv * tsk2);
-    const Real d_e = (q_pot_0 > kR0) ? (rho_0 * kLv * c_h * ws * eff_beta * dqsat_dT) : kR0;
+    const Real d_e = (q_pot_0 > kR0) ? (rho_0 * kLv * c_h * u_eff * eff_beta * dqsat_dT) : kR0;
     const Real d_tsk =
         (r_net - hfx_0 - kLv * qfx_0 - g_flux) / (c_sfc / dt + d_lw + d_h + d_e + d_g);
     const Real tsk_new = clamp_r(tsk + d_tsk, static_cast<Real>(200.0), static_cast<Real>(350.0));
 
     // Recompute 3-pathway fluxes at updated skin temperature
     const Real qs_s_new = qsat_from_es(p_0, es_water(tsk_new));
-    const Real q_pot = rho_0 * c_h * ws * (qs_s_new - qv_a);
+    const Real q_pot = rho_0 * c_h * u_eff * (qs_s_new - qv_a);
     Real e_dir = kR0, e_t = kR0, e_c = kR0, qfx = kR0;
     if (q_pot > kR0) {
         e_dir = (kR1 - f_veg) * beta_soil * q_pot;
@@ -976,15 +1007,15 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
                             : tslb[3];
     solve_soil_temp_4layer(dt, dz_soil, cap_t, cond_t, d_g * tsk_new, d_g, tmn_bc, tslb);
 
-    // Soil moisture extraction from E_dir (layer 0) and root-weighted E_t (layers 0..2)
-    constexpr Real rw[3] = {static_cast<Real>(0.15), static_cast<Real>(0.35),
-                            static_cast<Real>(0.50)};
+    // Soil moisture extraction from E_dir (layer 0) and 4-layer root-weighted E_t (layers 0..3)
+    constexpr Real rw[4] = {static_cast<Real>(0.10), static_cast<Real>(0.25),
+                            static_cast<Real>(0.35), static_cast<Real>(0.30)};
     if (e_dir > kR0) {
         const Real dsm0 = e_dir * dt / (kRhoW * dz_soil[0]);
-        smois[0] = std::max(smcwlt, smois[0] - dsm0);
+        smois[0] = std::max(smcdry, smois[0] - dsm0);
     }
     if (e_t > kR0) {
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 4; ++k) {
             const Real dsmk = (rw[k] * e_t * dt) / (kRhoW * dz_soil[k]);
             smois[k] = std::max(smcwlt, smois[k] - dsmk);
         }
@@ -1067,7 +1098,7 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
         const Real qfx = qfx_r[v];
         const Real ust = clamp_r(ust_r[v], static_cast<Real>(0.02), static_cast<Real>(5.0));
         const Real pmin = (hfx > kR0) ? static_cast<Real>(150.0) : static_cast<Real>(50.0);
-        const Real h = clamp_r(pblh[v], pmin, static_cast<Real>(4500.0));
+        const Real h = clamp_r(pblh[v], pmin, static_cast<Real>(3800.0));
         pblh[v] = h;
         inv_pblh[v] = kR1 / h;
         pblh_r[v] = h;
@@ -1078,6 +1109,8 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
                           ? std::max(qfx, static_cast<Real>(-0.5) * cs.dm[v] * cs.qv[v] / dt)
                           : qfx;
     }
+
+    const Real inv_dt = kR1 / dt;
 
     for (int k = 0; k < nz - 1; ++k) {
         const int off = k * kVec;
@@ -1103,8 +1136,8 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
                 const Real zeta = clamp_r(z_half * inv_pblh[v], kR0, kR1);
                 const Real omz = kR1 - zeta;
                 const Real k_pbl = kVonKarman * ws_pbl[v] * z_half * omz * omz;
-                km = clamp_r(k_pbl, k_bg, static_cast<Real>(300.0));
-                kh = clamp_r(k_pbl * static_cast<Real>(1.15), k_bg, static_cast<Real>(300.0));
+                km = clamp_r(k_pbl, k_bg, static_cast<Real>(150.0));
+                kh = clamp_r(k_pbl * static_cast<Real>(1.15), k_bg, static_cast<Real>(180.0));
             } else {
                 const Real duk =
                     static_cast<Real>(0.5) * ((uk1[v] + uk1[v + 1]) - (uk0[v] + uk0[v + 1]));
@@ -1138,7 +1171,6 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
     diffuse_scalar_strip_implicit(nz, nv, dt, cs.dm, cs.gh, f_sfc_qv, cs.qv, cs.qv_new, cs.a, cs.b,
                                   cs.c, cs.rhs);
 
-    const Real inv_dt = kR1 / dt;
     for (int k = 0; k < nz; ++k) {
         const int off = k * kVec;
         Real* __restrict__ pt_t = s.pbl_t_tend.row_ptr(k, j) + i0;
@@ -1406,8 +1438,8 @@ inline void microphysics_col_active(DomainState& s, Real dt, int j, int i, int v
                                     ColStrip& cs) noexcept {
     const int nz = s.nz;
     const double dt_d = static_cast<double>(dt);
-    constexpr double kNc = 2.5e8;          // Fixed continental cloud droplet number (# / m^3)
-    constexpr double kNcCm3 = kNc * 1.0e-6;  // 250 cm^-3
+    constexpr double kNc = 1.0e8;          // Clean-continental cloud droplet number (# / m^3)
+    constexpr double kNcCm3 = kNc * 1.0e-6;  // 100 cm^-3
     const double kk_auto_coef = 1350.0 * std::pow(kNcCm3, -1.79);
     const double r0_mass = (4.0 / 3.0) * kPi_d * 1000.0 * std::pow(25.0e-6, 3.0);
     constexpr double lv2_cprv = (kLv_d * kLv_d) / (kCp_d * kRv_d);
@@ -1439,7 +1471,7 @@ inline void microphysics_col_active(DomainState& s, Real dt, int j, int i, int v
         const double T_init = static_cast<double>(cs.T[idx]);
         double T_cur = T_init;
 
-        // 1. Khairoutdinov-Kogan warm-rain autoconversion & accretion
+        // 1. Khairoutdinov-Kogan warm-rain autoconversion & accretion (clean-continental Nc=100 cm^-3)
         if (qc > 1.0e-12) {
             const double dq_auto = clamp_d(kk_auto_coef * std::pow(qc, 2.47) * dt_d, 0.0, qc);
             if (dq_auto > 0.0) {
@@ -2047,17 +2079,23 @@ inline void surface_diag_strip(DomainState& s, int j, int i0, int nv) noexcept {
         const Real z0 = clamp_r(z0_raw, static_cast<Real>(1.0e-4), static_cast<Real>(2.0));
         const Real ust = clamp_r(ust_r[v], static_cast<Real>(0.02), static_cast<Real>(5.0));
         constexpr Real nu_air = static_cast<Real>(1.5e-5);
-        const Real k_B = is_water ? kR0
-                                  : clamp_r(static_cast<Real>(0.1) * sqrt_r(ust * z0 / nu_air),
-                                            static_cast<Real>(0.5), static_cast<Real>(4.0));
+        const Real k_B = is_water
+                             ? kR0
+                             : clamp_r(static_cast<Real>(0.1) * kVonKarman * sqrt_r(ust * z0 / nu_air),
+                                       static_cast<Real>(0.2), static_cast<Real>(2.0));
         const Real z0h = std::max(static_cast<Real>(1.0e-5), z0 * exp_r(-k_B));
         const Real tsk = clamp_r(tsk_r[v], static_cast<Real>(180.0), static_cast<Real>(350.0));
 
         psfc[v] = clamp_r(p_0 * exp_r(kG * z_1_p / (kRd * Tv_0)),
                           static_cast<Real>(30000.0), static_cast<Real>(115000.0));
+        const Real phi_u =
+            (tsk > T_0)
+                ? std::min(static_cast<Real>(2.5), static_cast<Real>(0.65) * sqrt_r(tsk - T_0))
+                : kR0;
         const Real w_2m =
-            clamp_r(log_r(static_cast<Real>(2.0) / z0h + kR1) / log_r(z_1 / z0h + kR1),
-                    static_cast<Real>(0.1), static_cast<Real>(0.9));
+            clamp_r((log_r(static_cast<Real>(2.0) / z0h + kR1) + phi_u) /
+                        (log_r(z_1 / z0h + kR1) + phi_u),
+                    static_cast<Real>(0.15), static_cast<Real>(0.93));
         t2[v] = tsk + w_2m * (T_0 - tsk);
         const Real f_10m =
             clamp_r(log_r(static_cast<Real>(10.0) / z0 + kR1) /
@@ -2535,6 +2573,12 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
 
                 pbl_mass_strip(s, dt, j, i0, nv, cs, km_p, u0_row, v0_s, v0_n);
 
+                Real rain_before[kVec];
+                for (int v = 0; v < nv; ++v) {
+                    const int i = i0 + v;
+                    rain_before[v] = s.rainnc(j, i) + s.rainc(j, i);
+                }
+
                 if (run_cu_col) {
                     for (int v = 0; v < nv; ++v) {
                         cumulus_col(s, dt, j, i0 + v, v, cu_scale, cs);
@@ -2542,6 +2586,28 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
                 }
 
                 microphysics_strip(s, dt, j, i0, nv, cs);
+
+                // Intercept incremental precipitation into canopy water and infiltrate remainder.
+                for (int v = 0; v < nv; ++v) {
+                    const int i = i0 + v;
+                    if (s.xland(j, i) >= static_cast<Real>(1.5)) continue;
+                    const Real d_rain = (s.rainnc(j, i) + s.rainc(j, i)) - rain_before[v];
+                    if (d_rain <= kR0) continue;
+                    const Real f_veg = clamp_r(s.vegfra(j, i) * static_cast<Real>(0.01),
+                                               kR0, static_cast<Real>(0.95));
+                    const Real lai_eff =
+                        (f_veg > kR0) ? std::max(static_cast<Real>(0.2), s.lai(j, i)) : kR0;
+                    const Real canwat_max =
+                        std::max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
+                    const Real cw_old = clamp_r(s.canwat(j, i), kR0, static_cast<Real>(2.0));
+                    const Real cw_add =
+                        std::min(f_veg * d_rain, std::max(kR0, canwat_max - cw_old));
+                    s.canwat(j, i) = cw_old + cw_add;
+                    const Real infil = std::max(kR0, d_rain - cw_add);
+                    const SoilProps& soil = get_soil_props(s.isltyp(j, i));
+                    s.smois(0, j, i) = std::min(soil.smcmax,
+                                                s.smois(0, j, i) + infil / (kRhoW * dz_soil[0]));
+                }
             }
         }
 
