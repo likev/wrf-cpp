@@ -2,7 +2,7 @@
 
 Real end-to-end CPU benchmark of **WRF-ARW v4.8.1** (`dmpar`, GNU `gfortran`/`gcc 13.3.0`, Open MPI 4.1.6) + **WPS v4.7.0** running a 24-hour two-domain nested convective rainstorm simulation over central Oklahoma (`ref_lat=35.5, ref_lon=-97.5`, `2026-07-15 00:00 UTC` to `2026-07-16 00:00 UTC`).
 
-All raw data, telemetry CSVs, namelists, configure files, and logs are archived alongside this report in [wrf-benchmark/](file:///root/downloads/weather-model/wrf-benchmark/).
+All raw data, telemetry CSVs, namelists, configure files, and logs are archived alongside this report in [wrf-benchmark/](./).
 
 ---
 
@@ -50,7 +50,7 @@ All raw data, telemetry CSVs, namelists, configure files, and logs are archived 
 
 ## 3. Model Domain & Physics Configuration
 
-From [namelist.input](file:///root/downloads/weather-model/wrf-benchmark/namelist.input) and [namelist.wps](file:///root/downloads/weather-model/wrf-benchmark/namelist.wps):
+From [namelist.input](namelist.input) and [namelist.wps](namelist.wps):
 
 - **Projection:** Lambert conformal (`ref_lat=35.5`, `ref_lon=-97.5`, `truelat1=33.0`, `truelat2=38.0`, `stand_lon=-97.5`)
 - **Outer domain (`d01`, 9 km):** `e_we=100, e_sn=100, e_vert=45` (`99 × 99 × 44` mass cells), `dx=dy=9000 m`, `dt=36 s` (`2,400` steps / 24h), `history_interval=60 min`, `frames_per_outfile=24`
@@ -109,7 +109,7 @@ On actual timestep execution (`sum(d01)`), `-np 8` (hyperthreads on 4 physical c
 
 ## 6. Per-Step Timing Statistics (`rsl.out.0000_wrf_24h`)
 
-Parsed from [rsl.out.0000_wrf_24h.txt](file:///root/downloads/weather-model/wrf-benchmark/rsl.out.0000_wrf_24h.txt):
+Parsed from [rsl.out.0000_wrf_24h.txt](rsl.out.0000_wrf_24h.txt):
 
 | Domain | Steps | Total (s) | Mean (s) | Median (s) | Min (s) | Max (s) | P95 (s) | First 3 Steps (s) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
@@ -165,8 +165,8 @@ The 3 km convection-allowing nest (`d02`) cleanly resolves an intense afternoon/
 
 ## 9. Archived Artifacts
 
-- [metrics.json](file:///root/downloads/weather-model/wrf-benchmark/metrics.json)
-- [namelist.input](file:///root/downloads/weather-model/wrf-benchmark/namelist.input), [namelist.wps](file:///root/downloads/weather-model/wrf-benchmark/namelist.wps)
-- [configure.wrf](file:///root/downloads/weather-model/wrf-benchmark/configure.wrf), [configure.wps](file:///root/downloads/weather-model/wrf-benchmark/configure.wps)
-- [rsl.out.0000_wrf_24h.txt](file:///root/downloads/weather-model/wrf-benchmark/rsl.out.0000_wrf_24h.txt)
-- Telemetry CSVs: [telemetry_geogrid.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_geogrid.csv), [telemetry_ungrib.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_ungrib.csv), [telemetry_metgrid.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_metgrid.csv), [telemetry_real.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_real.csv), [telemetry_probe_1h_np4.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_probe_1h_np4.csv), [telemetry_probe_1h_np8.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_probe_1h_np8.csv), [telemetry_wrf_24h.csv](file:///root/downloads/weather-model/wrf-benchmark/telemetry_wrf_24h.csv)
+- [metrics.json](metrics.json)
+- [namelist.input](namelist.input), [namelist.wps](namelist.wps)
+- [configure.wrf](configure.wrf), [configure.wps](configure.wps)
+- [rsl.out.0000_wrf_24h.txt](rsl.out.0000_wrf_24h.txt)
+- Telemetry CSVs: [telemetry_geogrid.csv](telemetry_geogrid.csv), [telemetry_ungrib.csv](telemetry_ungrib.csv), [telemetry_metgrid.csv](telemetry_metgrid.csv), [telemetry_real.csv](telemetry_real.csv), [telemetry_probe_1h_np4.csv](telemetry_probe_1h_np4.csv), [telemetry_probe_1h_np8.csv](telemetry_probe_1h_np8.csv), [telemetry_wrf_24h.csv](telemetry_wrf_24h.csv)

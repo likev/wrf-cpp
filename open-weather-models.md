@@ -359,11 +359,11 @@ Both **ERF** (`erf-model/ERF`) and **SCREAM** (`E3SM-Project/E3SM`) are **100% o
 
 ### Benchmark Results
 
-- **Fortran WRF v4.8.1 (24h 300 × 300 km convective rainstorm, 9 km / 3 km nested, 8 vCPU High-RAM Colab):** `70.84 min` wall time (`20.33×` real-time speedup, `1.0189 Mcell-steps/s`, peak `83.80 mm` 24h rain / `+19.30 m/s` updraft on `d02`, 0 NaNs/CFL errors). Full report and raw telemetry: [wrf-benchmark/benchmark-report.md](file:///root/downloads/weather-model/wrf-benchmark/benchmark-report.md) ([metrics.json](file:///root/downloads/weather-model/wrf-benchmark/metrics.json)).
+- **Fortran WRF v4.8.1 (24h 300 × 300 km convective rainstorm, 9 km / 3 km nested, 8 vCPU High-RAM Colab):** `70.84 min` wall time (`20.33×` real-time speedup, `1.0189 Mcell-steps/s`, peak `83.80 mm` 24h rain / `+19.30 m/s` updraft on `d02`, 0 NaNs/CFL errors). Full report and raw telemetry: [benchmark/wrf-benchmark/benchmark-report.md](benchmark/wrf-benchmark/benchmark-report.md) ([metrics.json](benchmark/wrf-benchmark/metrics.json)).
 - **C++20 WRF-ARW rewrite `wrf_cpp` `v5b_lto` (same 24h real-data inputs, 8 vCPU High-RAM Colab):**
   - **Same-CPU (`AMD EPYC 7B12`, `epyc-probe-2`, matching WRF `9fda98` CPU class):** **`18.57 min` wall time** (`1,114.46 s`, **`77.53×` real-time speedup**, **`88,322 col-steps/s`**, **`3.8862 Mcell-steps/s`** — **`3.81×` faster than Fortran WRF v4.8.1** `70.84 min` and **`1.96×` faster than Xeon**!, **`312.9 MiB` peak RSS** — **`19.7×` less RAM**, `17.48 s` build — `66.7×` faster, `0` NaN/Inf/warnings/CFL across all `25+97` frames, `d02` peak 15-min burst `34.42 mm` vs `31.84 mm`, `>1 mm 18.59%` vs `18.0%`). *(1h same-CPU: `42.32 s`, `85.49×` RT, `4.286 Mcell-steps/s`, `4.18×` vs WRF `177.11 s/hr`.)*
   - **Intel Xeon 2.20 GHz (`wrf-cpp-rewritten`):** `36.48 min` wall time (`2,189.00 s`, `39.47×` RT, `1.9785 Mcell-steps/s` — `1.94×` vs WRF, `2.13×` vs `v4_gold` `77.82 min`, `313.0 MiB` peak RSS, `0` NaN/Inf/warnings/CFL, `d01 PSFC` exact to `0.2 hPa`, `d02` `18.6%` vs `18.0%` `>1 mm`, `4.09%` vs `4.00%` `>10 mm`, peak 15-min burst `34.76 mm` vs `31.84 mm`).
-  - *(Note: `wrf_cpp` runs a stripped 6-component convective suite, not the full WRF physics stack.)* Full `v0`–`v5b` report and raw telemetry: [wrf-cpp/benchmark/cpp-benchmark-report.md](file:///root/downloads/weather-model/wrf-cpp/benchmark/cpp-benchmark-report.md) ([metrics_cpp.json](file:///root/downloads/weather-model/wrf-cpp/benchmark/metrics_cpp.json)).
+  - *(Note: `wrf_cpp` runs a stripped 6-component convective suite, not the full WRF physics stack.)* Full `v0`–`v5b` report and raw telemetry: [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md) ([metrics_cpp.json](benchmark/metrics_cpp.json)).
 
 
 ---

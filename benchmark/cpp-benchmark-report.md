@@ -183,6 +183,6 @@ Artifacts: `telemetry_cpp_v5b_lto_epyc_24h.csv`, `stage_cpp_v5b_lto_epyc_24h.jso
 
 ## Artifacts
 
-- Raw metrics & hardware/software fingerprint (all `v0`–`v5b` stages): [metrics_cpp.json](file:///root/downloads/weather-model/wrf-cpp/benchmark/metrics_cpp.json)
-- 47 `monitor.py` 2-second `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 EPYC 7B12 CSVs) in [wrf-cpp/benchmark/](file:///root/downloads/weather-model/wrf-cpp/benchmark/)
-- Track A Fortran WRF v4.8.1 baseline report: [wrf-benchmark/benchmark-report.md](file:///root/downloads/weather-model/wrf-benchmark/benchmark-report.md)
+- Raw metrics & hardware/software fingerprint (all `v0`–`v5b` stages): [metrics_cpp.json](metrics_cpp.json)
+- 47 `monitor.py` 2-second `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 EPYC 7B12 CSVs) in [benchmark/](./)
+- Track A Fortran WRF v4.8.1 baseline report: [wrf-benchmark/benchmark-report.md](wrf-benchmark/benchmark-report.md)
