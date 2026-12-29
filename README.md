@@ -115,6 +115,36 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 
 ---
 
+## Roadmap / Checklist for Improving Local Convective Forecasting
+
+Prioritized improvements based on our 24-hour Oklahoma convective storm benchmark against Fortran WRF v4.8.1:
+
+### 1. Physics Realism (Fix Stationary `430 mm` Core, `+5 °C` Warm Bias & `d01` Over-Rain)
+- [ ] **2-moment microphysics & cold-pool dynamics:** Port full Thompson or Morrison (tracking number concentrations alongside mass) for realistic drop-size spectra, sub-cloud rain evaporation, downdrafts, and propagating cold pools/gust fronts (fixes the stationary `430 mm` core vs WRF's propagating `83.8 mm`, and weaker peak updrafts/gusts).
+- [ ] **Land-surface evapotranspiration (Noah / Noah-MP):** Add vegetation canopy evapotranspiration, stomatal resistance, and soil-moisture partitioning to eliminate the daytime `+5 °C` warm bias (`41.1 °C` vs WRF `35.9 °C` on `d02`).
+- [ ] **Multi-band radiation (RRTMGP):** Replace the simplified broadband 2-stream scheme with open-source **RRTMGP** for accurate cloud-shading and water-vapor longwave cooling feedbacks.
+- [ ] **Scale-aware `d01` cumulus (Grell-Freitas):** Replace the simple CAPE trigger on the 9 km outer domain (`425 mm` vs WRF `8.15 mm`), or ingest higher-resolution (~9–13 km) regional/global boundary inputs directly.
+
+### 2. GPU Port (Unlock `1 km` Grids & Fast Ensembles)
+- [ ] **CUDA / Kokkos backend:** Port the clean `Field3D<float>` kernels to GPUs (L4/A100) to support `1 km` convection-allowing resolution (~27× CPU cost) and multi-member ensembles in minutes.
+- [ ] **Higher-frequency boundaries & local refinement:** Use `1-hour` GFS/ECMWF lateral boundary updates (instead of `3-hour`) and add optional urban canopy / steep-terrain support for urban flash floods.
+
+### 3. Rapid-Refresh Data Assimilation (Biggest Skill Jump for Hours `0–6`)
+- [ ] **Doppler radar assimilation:** Add reflectivity (latent-heat nudging / hydrometeor initialization) and radial velocity assimilation to capture active storms, convergence, and rotation.
+- [ ] **Surface station & satellite assimilation:** Ingest Mesonet/METAR temperature, dewpoint, and wind gusts (fronts/drylines) plus geostationary IR cloud-top cooling.
+- [ ] **0–2h nowcasting blend:** Optionally blend in a radar nowcaster (`pySTEPS` or `NowcastNet`) to bridge cold-start spin-up.
+
+### 4. Probabilistic Ensembles
+- [ ] **10–20 member ensemble runner:** Leverage `wrf_cpp`'s `19.7×` lower RAM (`313 MiB`) and `3.8×` speedup to run perturbed IC/LBC/physics members and output exceedance probabilities (e.g., probability of `>30 mm/hr` within `15 km`).
+
+### 5. Observation-Based Spatial Verification
+- [ ] **Radar QPE & rain-gauge scoring:** Add automated neighborhood convective verification — **FSS (Fractions Skill Score)** and **CSI (Critical Success Index)** — to measure real-world skill without the double penalty of point-by-point RMSE.
+
+### 6. Toolchain Watchlist
+- [ ] **Revisit FTLC** (`rysana-os/ftlc`) once OpenMP support lands (see [open-weather-models.md](open-weather-models.md)).
+
+---
+
 ## Documentation & License
 
 - **C++20 Benchmark Report:** [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md)
