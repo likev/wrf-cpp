@@ -1,0 +1,445 @@
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+#include "boundary.hpp"
+#include "config.hpp"
+#include "dynamics.hpp"
+#include "io_netcdf.hpp"
+#include "physics.hpp"
+#include "state.hpp"
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+struct DomainStats {
+    double max_abs_w = 0.0;
+    double max_wind = 0.0;
+    double min_t2 = 1e30;
+    double max_t2 = -1e30;
+    double min_psfc = 1e30;
+    double max_psfc = -1e30;
+    double max_rainc = 0.0;
+    double max_rainnc = 0.0;
+    double max_qhyd = 0.0;
+};
+
+DomainStats compute_stats(const wrf::DomainState& s) {
+    DomainStats st;
+    for (int k = 0; k <= s.nz; ++k) {
+        for (int j = 0; j < s.ny; ++j) {
+            for (int i = 0; i < s.nx; ++i) {
+                const double w = std::abs(static_cast<double>(s.w(k, j, i)));
+                if (w > st.max_abs_w) st.max_abs_w = w;
+            }
+        }
+    }
+    for (int k = 0; k < s.nz; ++k) {
+        for (int j = 0; j < s.ny; ++j) {
+            for (int i = 0; i < s.nx; ++i) {
+                const double u = 0.5 * (static_cast<double>(s.u(k, j, i)) +
+                                        static_cast<double>(s.u(k, j, i + 1)));
+                const double v = 0.5 * (static_cast<double>(s.v(k, j, i)) +
+                                        static_cast<double>(s.v(k, j + 1, i)));
+                const double spd = std::sqrt(u * u + v * v);
+                if (spd > st.max_wind) st.max_wind = spd;
+                const double qh = static_cast<double>(s.qc(k, j, i)) +
+                                  static_cast<double>(s.qr(k, j, i)) +
+                                  static_cast<double>(s.qi(k, j, i)) +
+                                  static_cast<double>(s.qs(k, j, i)) +
+                                  static_cast<double>(s.qg(k, j, i));
+                if (qh > st.max_qhyd) st.max_qhyd = qh;
+            }
+        }
+    }
+    for (int j = 0; j < s.ny; ++j) {
+        for (int i = 0; i < s.nx; ++i) {
+            const double t2 = static_cast<double>(s.t2(j, i));
+            const double ps = static_cast<double>(s.psfc(j, i));
+            const double rc = static_cast<double>(s.rainc(j, i));
+            const double rnc = static_cast<double>(s.rainnc(j, i));
+            if (t2 < st.min_t2) st.min_t2 = t2;
+            if (t2 > st.max_t2) st.max_t2 = t2;
+            if (ps < st.min_psfc) st.min_psfc = ps;
+            if (ps > st.max_psfc) st.max_psfc = ps;
+            if (rc > st.max_rainc) st.max_rainc = rc;
+            if (rnc > st.max_rainnc) st.max_rainnc = rnc;
+        }
+    }
+    return st;
+}
+
+void print_stats(const char* label, const DomainStats& st) {
+    std::printf(
+        "  [%s] max|w|=%.3f m/s, max|V|=%.2f m/s, T2=[%.2f, %.2f] K, "
+        "PSFC=[%.1f, %.1f] hPa, max_RAINC=%.2f mm, max_RAINNC=%.2f mm, max_qhyd=%.3f g/kg\n",
+        label,
+        st.max_abs_w,
+        st.max_wind,
+        st.min_t2,
+        st.max_t2,
+        st.min_psfc * 0.01,
+        st.max_psfc * 0.01,
+        st.max_rainc,
+        st.max_rainnc,
+        st.max_qhyd * 1000.0);
+}
+
+long long days_from_civil(int y, unsigned m, unsigned d) noexcept {
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return static_cast<long long>(era) * 146097LL + static_cast<long long>(doe) - 719468LL;
+}
+
+void civil_from_days(long long z, int& y, unsigned& m, unsigned& d) noexcept {
+    z += 719468LL;
+    const long long era = (z >= 0 ? z : z - 146096LL) / 146097LL;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097LL);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp + (mp < 10 ? 3 : -9);
+    y += (m <= 2);
+}
+
+std::string format_wrf_time(const std::string& start_str, double offset_s) {
+    int year = 2024, mon = 6, day = 21, hour = 12, min = 0, sec = 0;
+    if (std::sscanf(start_str.c_str(), "%d-%d-%d_%d:%d:%d",
+                    &year, &mon, &day, &hour, &min, &sec) != 6) {
+        year = 2024;
+        mon = 6;
+        day = 21;
+        hour = 12;
+        min = 0;
+        sec = 0;
+    }
+    const long long base_days = days_from_civil(year, static_cast<unsigned>(mon), static_cast<unsigned>(day));
+    const long long base_s = base_days * 86400LL + hour * 3600LL + min * 60LL + sec;
+    const long long cur_s = base_s + static_cast<long long>(std::llround(offset_s));
+    long long days = cur_s / 86400LL;
+    long long rem = cur_s % 86400LL;
+    if (rem < 0) {
+        rem += 86400LL;
+        --days;
+    }
+    int oy = 0;
+    unsigned om = 0, od = 0;
+    civil_from_days(days, oy, om, od);
+    const int oh = static_cast<int>(rem / 3600LL);
+    const int omin = static_cast<int>((rem % 3600LL) / 60LL);
+    const int osec = static_cast<int>(rem % 60LL);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d-%02u-%02u_%02d:%02d:%02d",
+                  oy, om, od, oh, omin, osec);
+    return std::string(buf);
+}
+
+void print_usage(const char* prog) {
+    std::printf(
+        "Usage: %s [options]\n"
+        "Options:\n"
+        "  --input-dir <dir>      Directory with wrfinput_d01, wrfinput_d02, wrfbdy_d01 (default: .)\n"
+        "  --output-dir <dir>     Directory for wrfout_d01/d02 NetCDF files (default: .)\n"
+        "  --hours <H>            Simulation length in hours (default: 1.0)\n"
+        "  --threads <N>          Number of OpenMP threads (default: OpenMP runtime default)\n"
+        "  --synthetic            Use synthetic standard atmosphere with warm bubble\n"
+        "  --history-d01 <min>    Override d01 history_interval in minutes (default: 60)\n"
+        "  --history-d02 <min>    Override d02 history_interval in minutes (default: 15)\n"
+        "  --no-io                Disable NetCDF wrfout writing\n"
+        "  --help                 Show this help message\n",
+        prog);
+}
+
+bool parse_args(int argc, char** argv, wrf::RunConfig& cfg) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto need_val = [&](const char* flag) -> const char* {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "Missing value for %s\n", flag);
+                return nullptr;
+            }
+            return argv[++i];
+        };
+        if (arg == "--input-dir") {
+            const char* v = need_val("--input-dir");
+            if (!v) return false;
+            cfg.input_dir = v;
+        } else if (arg == "--output-dir") {
+            const char* v = need_val("--output-dir");
+            if (!v) return false;
+            cfg.output_dir = v;
+        } else if (arg == "--hours") {
+            const char* v = need_val("--hours");
+            if (!v) return false;
+            cfg.hours = std::atof(v);
+        } else if (arg == "--threads") {
+            const char* v = need_val("--threads");
+            if (!v) return false;
+            cfg.threads = std::atoi(v);
+        } else if (arg == "--synthetic") {
+            cfg.synthetic = true;
+        } else if (arg == "--history-d01") {
+            const char* v = need_val("--history-d01");
+            if (!v) return false;
+            cfg.d01.history_interval_min = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--history-d02") {
+            const char* v = need_val("--history-d02");
+            if (!v) return false;
+            cfg.d02.history_interval_min = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--no-io") {
+            cfg.no_io = true;
+        } else if (arg == "--help" || arg == "-h") {
+            print_usage(argv[0]);
+            std::exit(0);
+        } else {
+            std::fprintf(stderr, "Unknown option: %s\n", arg.c_str());
+            print_usage(argv[0]);
+            return false;
+        }
+    }
+    if (cfg.hours <= 0.0) {
+        std::fprintf(stderr, "Error: --hours must be > 0\n");
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    wrf::RunConfig run_cfg;
+    if (!parse_args(argc, argv, run_cfg)) {
+        return 1;
+    }
+
+#ifdef _OPENMP
+    if (run_cfg.threads > 0) {
+        omp_set_num_threads(run_cfg.threads);
+    }
+    const int active_threads = omp_get_max_threads();
+#else
+    const int active_threads = 1;
+#endif
+
+#ifdef WRF_USE_FLOAT32
+    const char* precision_str = "float32";
+#else
+    const char* precision_str = "float64";
+#endif
+
+    const wrf::DomainConfig& d01_cfg = run_cfg.d01;
+    const wrf::DomainConfig& d02_cfg = run_cfg.d02;
+
+    std::printf("wrf_cpp starting (%s, OpenMP threads=%d, hours=%.3f, mode=%s, io=%s)\n",
+                precision_str, active_threads, run_cfg.hours,
+                run_cfg.synthetic ? "synthetic" : "wrfinput",
+                run_cfg.no_io ? "off" : "on");
+    std::printf("  d01: %dx%dx%d mass (dx=%.0f m, dt=%.1f s, cu=%d, hist=%.1f min)\n",
+                d01_cfg.nx, d01_cfg.ny, d01_cfg.nz,
+                static_cast<double>(d01_cfg.dx), static_cast<double>(d01_cfg.dt),
+                d01_cfg.cu_physics, static_cast<double>(d01_cfg.history_interval_min));
+    std::printf("  d02: %dx%dx%d mass (dx=%.0f m, dt=%.1f s, cu=%d, hist=%.1f min, ratio=%d)\n",
+                d02_cfg.nx, d02_cfg.ny, d02_cfg.nz,
+                static_cast<double>(d02_cfg.dx), static_cast<double>(d02_cfg.dt),
+                d02_cfg.cu_physics, static_cast<double>(d02_cfg.history_interval_min),
+                d02_cfg.parent_grid_ratio);
+
+    wrf::DomainState s1(d01_cfg);
+    wrf::DomainState s2(d02_cfg);
+    wrf::BoundaryData bdy;
+    const std::string bdy_path = run_cfg.input_dir + "/wrfbdy_d01";
+
+    if (run_cfg.synthetic) {
+        s1.start_time_str = run_cfg.start_time_str;
+        s2.start_time_str = run_cfg.start_time_str;
+        s1.init_synthetic_standard_atmosphere(true);
+        s2.init_synthetic_standard_atmosphere(true);
+        wrf::compute_hydrostatic_diagnostics(s1);
+        wrf::compute_pressure_and_density(s1);
+        wrf::update_surface_diagnostics(s1);
+        wrf::compute_hydrostatic_diagnostics(s2);
+        wrf::compute_pressure_and_density(s2);
+        wrf::update_surface_diagnostics(s2);
+    } else {
+        std::string err;
+        const std::string in1 = run_cfg.input_dir + "/wrfinput_d01";
+        const std::string in2 = run_cfg.input_dir + "/wrfinput_d02";
+        if (!wrf::load_wrfinput(in1, s1, &err)) {
+            std::fprintf(stderr, "Failed to load %s: %s\n", in1.c_str(), err.c_str());
+            return 1;
+        }
+        if (!wrf::load_wrfinput(in2, s2, &err)) {
+            std::fprintf(stderr, "Failed to load %s: %s\n", in2.c_str(), err.c_str());
+            return 1;
+        }
+        if (!wrf::load_wrfbdy(bdy_path, bdy, static_cast<double>(d01_cfg.interval_seconds), &err)) {
+            std::fprintf(stderr, "Failed to load %s: %s\n", bdy_path.c_str(), err.c_str());
+            return 1;
+        }
+        wrf::compute_hydrostatic_diagnostics(s1);
+        wrf::compute_pressure_and_density(s1);
+        wrf::update_surface_diagnostics(s1);
+        wrf::compute_hydrostatic_diagnostics(s2);
+        wrf::compute_pressure_and_density(s2);
+        wrf::update_surface_diagnostics(s2);
+    }
+
+    const std::string start_time = s1.start_time_str.empty() ? run_cfg.start_time_str : s1.start_time_str;
+    wrf::WrfOutWriter out_d01(d01_cfg, run_cfg.output_dir, !run_cfg.no_io);
+    wrf::WrfOutWriter out_d02(d02_cfg, run_cfg.output_dir, !run_cfg.no_io);
+
+    std::string io_err;
+    if (!run_cfg.no_io) {
+        if (!out_d01.write_frame(s1, 0.0, &io_err)) {
+            std::fprintf(stderr, "Failed writing initial d01 frame: %s\n", io_err.c_str());
+            return 1;
+        }
+        if (!out_d02.write_frame(s2, 0.0, &io_err)) {
+            std::fprintf(stderr, "Failed writing initial d02 frame: %s\n", io_err.c_str());
+            return 1;
+        }
+    }
+
+    const double total_sim_s = run_cfg.hours * 3600.0;
+    const double dt1 = static_cast<double>(d01_cfg.dt);
+    const double dt2 = static_cast<double>(d02_cfg.dt);
+    const int ratio_t = std::max(1, d02_cfg.parent_time_step_ratio);
+    const int n_steps_d01 = std::max(1, static_cast<int>(std::llround(total_sim_s / dt1)));
+    const double radt1_s = std::max(dt1, static_cast<double>(d01_cfg.radt_min) * 60.0);
+    const double radt2_s = std::max(dt2, static_cast<double>(d02_cfg.radt_min) * 60.0);
+    const double hist1_s = std::max(0.0, static_cast<double>(d01_cfg.history_interval_min) * 60.0);
+    const double hist2_s = std::max(0.0, static_cast<double>(d02_cfg.history_interval_min) * 60.0);
+
+    long long last_rad_bucket_1 = -1;
+    long long last_rad_bucket_2 = -1;
+    long long last_hist_bucket_1 = 0;
+    long long last_hist_bucket_2 = 0;
+
+    const wrf::BoundaryData* bdy_ptr = (!run_cfg.synthetic && bdy.loaded) ? &bdy : nullptr;
+
+    double wall_d01_s = 0.0;
+    double wall_d02_s = 0.0;
+    const auto t_run_start = Clock::now();
+
+    std::string finite_msg;
+    for (int step = 0; step < n_steps_d01; ++step) {
+        const double t1_now = step * dt1;
+        const double t1_next = (step + 1) * dt1;
+
+        if (bdy_ptr) {
+            wrf::advance_boundary_slice_if_needed(bdy, t1_now, bdy_path);
+        }
+
+        const long long rad_b1 = static_cast<long long>(std::floor((t1_now + 1e-6) / radt1_s));
+        const bool do_rad_1 = (rad_b1 != last_rad_bucket_1);
+        if (do_rad_1) last_rad_bucket_1 = rad_b1;
+
+        // Advance outer domain d01
+        const auto d1_t0 = Clock::now();
+        wrf::rk3_dynamics_step(s1, d01_cfg.dt, d01_cfg.acoustic_substeps, d01_cfg, t1_now, bdy_ptr, nullptr);
+        wrf::step_physics(s1, d01_cfg.dt, t1_now, do_rad_1, d01_cfg);
+        s1.sim_time_s = t1_next;
+        const double d1_elapsed = std::chrono::duration<double>(Clock::now() - d1_t0).count();
+        wall_d01_s += d1_elapsed;
+
+        std::printf("Timing for main: time %s on domain  1: %10.5f elapsed seconds\n",
+                    format_wrf_time(start_time, t1_next).c_str(), d1_elapsed);
+
+        if (!wrf::check_state_finite(s1, finite_msg)) {
+            std::fprintf(stderr, "ERROR: d01 became non-finite at t=%.1f s: %s\n",
+                         t1_next, finite_msg.c_str());
+            return 2;
+        }
+
+        // Advance nested domain d02 (ratio_t substeps per d01 step)
+        for (int sub = 0; sub < ratio_t; ++sub) {
+            const double t2_now = t1_now + sub * dt2;
+            const double t2_next = t1_now + (sub + 1) * dt2;
+
+            const long long rad_b2 = static_cast<long long>(std::floor((t2_now + 1e-6) / radt2_s));
+            const bool do_rad_2 = (rad_b2 != last_rad_bucket_2);
+            if (do_rad_2) last_rad_bucket_2 = rad_b2;
+
+            const auto d2_t0 = Clock::now();
+            wrf::rk3_dynamics_step(s2, d02_cfg.dt, d02_cfg.acoustic_substeps, d02_cfg, t2_now, nullptr, &s1);
+            wrf::step_physics(s2, d02_cfg.dt, t2_now, do_rad_2, d02_cfg);
+            s2.sim_time_s = t2_next;
+            const double d2_elapsed = std::chrono::duration<double>(Clock::now() - d2_t0).count();
+            wall_d02_s += d2_elapsed;
+
+            std::printf("Timing for main: time %s on domain  2: %10.5f elapsed seconds\n",
+                        format_wrf_time(start_time, t2_next).c_str(), d2_elapsed);
+
+            if (!wrf::check_state_finite(s2, finite_msg)) {
+                std::fprintf(stderr, "ERROR: d02 became non-finite at t=%.1f s: %s\n",
+                             t2_next, finite_msg.c_str());
+                return 2;
+            }
+
+            if (!run_cfg.no_io && hist2_s > 0.0) {
+                const long long hb2 = static_cast<long long>(std::floor((t2_next + 1e-6) / hist2_s));
+                if (hb2 > last_hist_bucket_2) {
+                    last_hist_bucket_2 = hb2;
+                    if (!out_d02.write_frame(s2, t2_next, &io_err)) {
+                        std::fprintf(stderr, "Failed writing d02 frame: %s\n", io_err.c_str());
+                        return 1;
+                    }
+                }
+            }
+        }
+
+        if (!run_cfg.no_io && hist1_s > 0.0) {
+            const long long hb1 = static_cast<long long>(std::floor((t1_next + 1e-6) / hist1_s));
+            if (hb1 > last_hist_bucket_1) {
+                last_hist_bucket_1 = hb1;
+                if (!out_d01.write_frame(s1, t1_next, &io_err)) {
+                    std::fprintf(stderr, "Failed writing d01 frame: %s\n", io_err.c_str());
+                    return 1;
+                }
+            }
+        }
+    }
+
+    out_d01.close();
+    out_d02.close();
+
+    const double total_wall_s = std::chrono::duration<double>(Clock::now() - t_run_start).count();
+    const double actual_sim_s = n_steps_d01 * dt1;
+    const int n_steps_d02 = n_steps_d01 * ratio_t;
+
+    const double cols_d01 = static_cast<double>(d01_cfg.nx) * d01_cfg.ny;
+    const double cols_d02 = static_cast<double>(d02_cfg.nx) * d02_cfg.ny;
+    const double col_steps_total = n_steps_d01 * cols_d01 + n_steps_d02 * cols_d02;
+    const double cell_steps_total = n_steps_d01 * cols_d01 * d01_cfg.nz +
+                                    n_steps_d02 * cols_d02 * d02_cfg.nz;
+    const double inv_wall = (total_wall_s > 0.0) ? (1.0 / total_wall_s) : 0.0;
+
+    std::printf("\n=== Simulation Summary ===\n");
+    std::printf("  Simulated time : %.1f s (%.3f h)\n", actual_sim_s, actual_sim_s / 3600.0);
+    std::printf("  Total wall time: %.3f s (d01=%.3f s, d02=%.3f s, overhead/IO=%.3f s)\n",
+                total_wall_s, wall_d01_s, wall_d02_s,
+                std::max(0.0, total_wall_s - wall_d01_s - wall_d02_s));
+    std::printf("  Speedup        : %.2fx real-time\n", actual_sim_s * inv_wall);
+    std::printf("  Throughput     : %.2f column-steps/s | %.3f Mcell-steps/s\n",
+                col_steps_total * inv_wall,
+                (cell_steps_total * 1e-6) * inv_wall);
+    std::printf("  Steps          : d01=%d, d02=%d | Frames written: d01=%d, d02=%d\n",
+                n_steps_d01, n_steps_d02,
+                out_d01.frames_written(), out_d02.frames_written());
+    print_stats("d01", compute_stats(s1));
+    print_stats("d02", compute_stats(s2));
+    return 0;
+}

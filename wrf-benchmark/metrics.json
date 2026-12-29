@@ -1,0 +1,670 @@
+{
+  "benchmark": "Fortran WRF v4.8.1 (dmpar, GNU gfortran/gcc) 300x300 km convective rainstorm",
+  "hardware_software": {
+    "lscpu": "Architecture:                            x86_64\nCPU(s):                                  8\nOn-line CPU(s) list:                     0-7\nModel name:                              AMD EPYC 7B12\nThread(s) per core:                      2\nCore(s) per socket:                      4\nSocket(s):                               1\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good nopl nonstop_tsc cpuid extd_apicid tsc_known_freq pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm cmp_legacy cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext ssbd ibrs ibpb stibp vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 clzero xsaveerptr arat umip rdpid\nL1d cache:                               128 KiB (4 instances)\nL1i cache:                               128 KiB (4 instances)\nL2 cache:                                2 MiB (4 instances)\nL3 cache:                                16 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-7",
+    "meminfo": {
+      "MemTotal": "53467180 kB",
+      "MemFree": "37068612 kB",
+      "MemAvailable": "51956384 kB",
+      "SwapTotal": "0 kB"
+    },
+    "df_h_content": "Filesystem      Size  Used Avail Use% Mounted on\noverlay         226G   52G  175G  23% /",
+    "os_release": "PRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.5 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo",
+    "kernel": "Linux 6d371b42cb02 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux",
+    "gfortran": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "mpirun": "mpirun (Open MPI) 4.1.6",
+    "nc_config_version": "netCDF 4.9.2",
+    "nf_config_version": "netCDF-Fortran 4.5.4",
+    "wrf_git_commit": "e209f84a1a811424990a8f2f373a0b77c0d35f0d",
+    "wrf_git_tag": "v4.8.1",
+    "wps_git_commit": "5feccecd63384381b6942371c7a837f66e4ccb84",
+    "wps_git_tag": "v4.7.0"
+  },
+  "download_timings": {
+    "gfs_download_wall_s": 19.88,
+    "gfs_total_bytes": 4834162187,
+    "geog_download_wall_s": 50.01,
+    "geog_tar_bytes": 2772782816,
+    "geog_extract_wall_s": 176.73,
+    "geog_extracted_bytes": 30721839869
+  },
+  "build": {
+    "wrf_v4_8_1": {
+      "wall_str": "19m26.76s",
+      "wall_s": 1166.76,
+      "peak_rss_kb": 2586992,
+      "compile_log_bytes": 1247960,
+      "wrf_exe_bytes": 57089392,
+      "real_exe_bytes": 41961784
+    },
+    "wps_v4_7_0": {
+      "wall_str": "51.56s",
+      "wall_s": 51.56,
+      "peak_rss_kb": 163884,
+      "compile_log_bytes": 332458,
+      "geogrid_exe_bytes": 870048,
+      "ungrib_exe_bytes": 1354264,
+      "metgrid_exe_bytes": 917696
+    }
+  },
+  "disk_bytes": {
+    "WRF": 1265300058,
+    "WPS": 7704323553,
+    "WPS_GEOG": 30721839869,
+    "data_gfs": 4834162187,
+    "met_em": 276045912,
+    "wrfinput_wrfbdy": 176437396,
+    "wrfout_d01": 1413507016,
+    "wrfout_d02": 5822723256,
+    "thompson_tables": 254944900,
+    "total_wrf_bench": 55090404888
+  },
+  "stages": {
+    "geogrid": {
+      "name": "geogrid",
+      "cmd": [
+        "mpirun",
+        "--allow-run-as-root",
+        "-np",
+        "4",
+        "./geogrid.exe"
+      ],
+      "cwd": "/content/wrf_bench/WPS",
+      "returncode": 0,
+      "wall_s": 4.02,
+      "samples": 3,
+      "cpu_total_pct_avg": 24.33,
+      "cpu_total_pct_peak": 37.5,
+      "proc_cpu_pct_avg": 89.43,
+      "proc_cpu_pct_peak": 268.3,
+      "proc_rss_mb_avg": 147.5,
+      "proc_rss_mb_peak": 441.0,
+      "sys_mem_used_mb_peak": 1924.0,
+      "disk_start_mb": 55.0,
+      "disk_end_mb": 66.0,
+      "disk_peak_mb": 66.0,
+      "disk_read_mb": 27.99,
+      "disk_write_mb": 5.2,
+      "time_v": {
+        "user_time_s": 10.14,
+        "sys_time_s": 1.02,
+        "cpu_pct_time_v": 301,
+        "max_rss_kb_time_v": 145928,
+        "major_page_faults": 701,
+        "minor_page_faults": 435142,
+        "fs_inputs": 154952,
+        "fs_outputs": 25856,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_geogrid.csv",
+      "log_path": "/content/wrf_bench/results/log_geogrid.txt"
+    },
+    "ungrib": {
+      "name": "ungrib",
+      "cmd": [
+        "./ungrib.exe"
+      ],
+      "cwd": "/content/wrf_bench/WPS",
+      "returncode": 0,
+      "wall_s": 164.24,
+      "samples": 83,
+      "cpu_total_pct_avg": 16.41,
+      "cpu_total_pct_peak": 100.0,
+      "proc_cpu_pct_avg": 90.87,
+      "proc_cpu_pct_peak": 100.4,
+      "proc_rss_mb_avg": 617.8,
+      "proc_rss_mb_peak": 801.6,
+      "sys_mem_used_mb_peak": 2393.5,
+      "disk_start_mb": 66.0,
+      "disk_end_mb": 7089.0,
+      "disk_peak_mb": 13780.0,
+      "disk_read_mb": 4610.67,
+      "disk_write_mb": 13960.47,
+      "time_v": {
+        "user_time_s": 139.35,
+        "sys_time_s": 11.75,
+        "cpu_pct_time_v": 93,
+        "max_rss_kb_time_v": 819576,
+        "major_page_faults": 7,
+        "minor_page_faults": 2739952,
+        "fs_inputs": 9442648,
+        "fs_outputs": 28591056,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_ungrib.csv",
+      "log_path": "/content/wrf_bench/results/log_ungrib.txt"
+    },
+    "metgrid": {
+      "name": "metgrid",
+      "cmd": [
+        "mpirun",
+        "--allow-run-as-root",
+        "-np",
+        "4",
+        "./metgrid.exe"
+      ],
+      "cwd": "/content/wrf_bench/WPS",
+      "returncode": 0,
+      "wall_s": 150.28,
+      "samples": 76,
+      "cpu_total_pct_avg": 53.28,
+      "cpu_total_pct_peak": 100.0,
+      "proc_cpu_pct_avg": 388.54,
+      "proc_cpu_pct_peak": 400.7,
+      "proc_rss_mb_avg": 168.7,
+      "proc_rss_mb_peak": 187.7,
+      "sys_mem_used_mb_peak": 1687.1,
+      "disk_start_mb": 7089.0,
+      "disk_end_mb": 7354.0,
+      "disk_peak_mb": 7354.0,
+      "disk_read_mb": 0.66,
+      "disk_write_mb": 250.39,
+      "time_v": {
+        "user_time_s": 579.42,
+        "sys_time_s": 17.72,
+        "cpu_pct_time_v": 398,
+        "max_rss_kb_time_v": 51380,
+        "major_page_faults": 33,
+        "minor_page_faults": 3697337,
+        "fs_inputs": 1344,
+        "fs_outputs": 543816,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_metgrid.csv",
+      "log_path": "/content/wrf_bench/results/log_metgrid.txt"
+    },
+    "real": {
+      "name": "real",
+      "cmd": [
+        "mpirun",
+        "--allow-run-as-root",
+        "-np",
+        "4",
+        "./real.exe"
+      ],
+      "cwd": "/content/wrf_bench/run",
+      "returncode": 0,
+      "wall_s": 4.01,
+      "samples": 3,
+      "cpu_total_pct_avg": 55.8,
+      "cpu_total_pct_peak": 100.0,
+      "proc_cpu_pct_avg": 108.67,
+      "proc_cpu_pct_peak": 326.0,
+      "proc_rss_mb_avg": 478.1,
+      "proc_rss_mb_peak": 1432.9,
+      "sys_mem_used_mb_peak": 2875.8,
+      "disk_start_mb": 1.0,
+      "disk_end_mb": 169.0,
+      "disk_peak_mb": 169.0,
+      "disk_read_mb": 15.12,
+      "disk_write_mb": 120.61,
+      "time_v": {
+        "user_time_s": 7.58,
+        "sys_time_s": 1.11,
+        "cpu_pct_time_v": 337,
+        "max_rss_kb_time_v": 445668,
+        "major_page_faults": 521,
+        "minor_page_faults": 438736,
+        "fs_inputs": 31040,
+        "fs_outputs": 345296,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_real.csv",
+      "log_path": "/content/wrf_bench/results/log_real.txt"
+    },
+    "probe_1h_np4": {
+      "name": "probe_1h_np4",
+      "cmd": [
+        "mpirun",
+        "--allow-run-as-root",
+        "-np",
+        "4",
+        "./wrf.exe"
+      ],
+      "cwd": "/content/wrf_bench/run",
+      "returncode": 0,
+      "wall_s": 304.39,
+      "samples": 153,
+      "cpu_total_pct_avg": 54.06,
+      "cpu_total_pct_peak": 100.0,
+      "proc_cpu_pct_avg": 393.86,
+      "proc_cpu_pct_peak": 401.1,
+      "proc_rss_mb_avg": 3034.1,
+      "proc_rss_mb_peak": 3557.6,
+      "sys_mem_used_mb_peak": 19498.2,
+      "disk_start_mb": 169.0,
+      "disk_end_mb": 920.0,
+      "disk_peak_mb": 920.0,
+      "disk_read_mb": 18.05,
+      "disk_write_mb": 639.86,
+      "time_v": {
+        "user_time_s": 1197.03,
+        "sys_time_s": 14.38,
+        "cpu_pct_time_v": 399,
+        "max_rss_kb_time_v": 909772,
+        "major_page_faults": 488,
+        "minor_page_faults": 2691318,
+        "fs_inputs": 36960,
+        "fs_outputs": 1538312,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_probe_1h_np4.csv",
+      "log_path": "/content/wrf_bench/results/log_probe_1h_np4.txt"
+    },
+    "probe_1h_np8": {
+      "name": "probe_1h_np8",
+      "cmd": [
+        "mpirun",
+        "--allow-run-as-root",
+        "--use-hwthread-cpus",
+        "-np",
+        "8",
+        "./wrf.exe"
+      ],
+      "cwd": "/content/wrf_bench/run",
+      "returncode": 0,
+      "wall_s": 188.49,
+      "samples": 95,
+      "cpu_total_pct_avg": 99.49,
+      "cpu_total_pct_peak": 100.0,
+      "proc_cpu_pct_avg": 754.45,
+      "proc_cpu_pct_peak": 795.8,
+      "proc_rss_mb_avg": 5948.7,
+      "proc_rss_mb_peak": 6128.9,
+      "sys_mem_used_mb_peak": 7392.6,
+      "disk_start_mb": 525.0,
+      "disk_end_mb": 920.0,
+      "disk_peak_mb": 920.0,
+      "disk_read_mb": 2.62,
+      "disk_write_mb": 283.57,
+      "time_v": {
+        "user_time_s": 1419.38,
+        "sys_time_s": 28.29,
+        "cpu_pct_time_v": 770,
+        "max_rss_kb_time_v": 828196,
+        "major_page_faults": 609,
+        "minor_page_faults": 2560679,
+        "fs_inputs": 5376,
+        "fs_outputs": 808552,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_probe_1h_np8.csv",
+      "log_path": "/content/wrf_bench/results/log_probe_1h_np8.txt"
+    },
+    "wrf_24h": {
+      "name": "wrf_24h",
+      "cmd": [
+        "mpirun",
+        "--allow-run-as-root",
+        "--use-hwthread-cpus",
+        "-np",
+        "8",
+        "./wrf.exe"
+      ],
+      "cwd": "/content/wrf_bench/run",
+      "returncode": 0,
+      "wall_s": 4250.66,
+      "samples": 2121,
+      "cpu_total_pct_avg": 99.92,
+      "cpu_total_pct_peak": 100.0,
+      "proc_cpu_pct_avg": 770.89,
+      "proc_cpu_pct_peak": 798.6,
+      "proc_rss_mb_avg": 6128.7,
+      "proc_rss_mb_peak": 6150.3,
+      "sys_mem_used_mb_peak": 36402.9,
+      "disk_start_mb": 525.0,
+      "disk_end_mb": 7428.0,
+      "disk_peak_mb": 7428.0,
+      "disk_read_mb": 37.72,
+      "disk_write_mb": 6907.26,
+      "time_v": {
+        "user_time_s": 32414.28,
+        "sys_time_s": 370.69,
+        "cpu_pct_time_v": 771,
+        "max_rss_kb_time_v": 828676,
+        "major_page_faults": 60,
+        "minor_page_faults": 23673379,
+        "fs_inputs": 77256,
+        "fs_outputs": 14146080,
+        "exit_status_time_v": 0
+      },
+      "csv_path": "/content/wrf_bench/results/telemetry_wrf_24h.csv",
+      "log_path": "/content/wrf_bench/results/log_wrf_24h.txt"
+    }
+  },
+  "probe_results_raw": {
+    "probe_1h_np4": {
+      "rc": 0,
+      "wall_s": 304.39,
+      "peak_rss_mb": 3557.6,
+      "peak_cpu_pct": 401.1,
+      "avg_cpu_pct": 393.86,
+      "disk_delta_mb": 751.0,
+      "projected_24h_min": 121.8,
+      "ok": true,
+      "cfl_mentions": 0,
+      "d01_steps": 100,
+      "d01_mean_s": 1.9404,
+      "d02_steps": 300,
+      "d02_mean_s": 0.3872
+    },
+    "probe_1h_np8": {
+      "rc": 0,
+      "wall_s": 188.49,
+      "peak_rss_mb": 6128.9,
+      "peak_cpu_pct": 795.8,
+      "avg_cpu_pct": 754.45,
+      "disk_delta_mb": 395.0,
+      "projected_24h_min": 75.4,
+      "ok": true,
+      "cfl_mentions": 0,
+      "d01_steps": 100,
+      "d01_mean_s": 1.8519,
+      "d02_steps": 300,
+      "d02_mean_s": 0.3695
+    }
+  },
+  "thompson_lookup_tables": [
+    {
+      "name": "CCN_ACTIVATE.BIN",
+      "is_symlink": true,
+      "target": "/content/wrf_bench/WRF/run/CCN_ACTIVATE.BIN",
+      "bytes": 35288,
+      "mtime_epoch": 1798355024,
+      "mtime_utc": "2026-12-27 07:03:44 UTC"
+    },
+    {
+      "name": "freezeH2O.dat",
+      "is_symlink": false,
+      "target": null,
+      "bytes": 254944848,
+      "mtime_epoch": 1798358086,
+      "mtime_utc": "2026-12-27 07:54:46 UTC"
+    },
+    {
+      "name": "qr_acr_qg_V4.dat",
+      "is_symlink": false,
+      "target": null,
+      "bytes": 74966480,
+      "mtime_epoch": 1798358070,
+      "mtime_utc": "2026-12-27 07:54:30 UTC"
+    },
+    {
+      "name": "qr_acr_qsV2.dat",
+      "is_symlink": false,
+      "target": null,
+      "bytes": 43764288,
+      "mtime_epoch": 1798358080,
+      "mtime_utc": "2026-12-27 07:54:40 UTC"
+    }
+  ],
+  "rsl_logs": {
+    "wrf_24h": {
+      "file": "/content/wrf_bench/results/rsl.out.0000_wrf_24h",
+      "success": true,
+      "cfl_count": 0,
+      "warning_count": 1,
+      "d01": {
+        "count": 2400,
+        "total_s": 4246.2296,
+        "mean_s": 1.76926,
+        "median_s": 1.48387,
+        "min_s": 1.13356,
+        "max_s": 10.91566,
+        "p95_s": 3.43132,
+        "first_3_s": [
+          8.46414,
+          1.59495,
+          2.45188
+        ],
+        "steady_mean_excl_first2_s": 1.76654
+      },
+      "d02": {
+        "count": 7200,
+        "total_s": 2629.0206,
+        "mean_s": 0.36514,
+        "median_s": 0.30397,
+        "min_s": 0.21937,
+        "max_s": 4.4458,
+        "p95_s": 0.56452,
+        "first_3_s": [
+          3.10464,
+          0.26896,
+          0.34731
+        ],
+        "steady_mean_excl_first2_s": 0.36477
+      }
+    },
+    "wrf_24h_error_log": {
+      "cfl_count": 0,
+      "warning_count": 1,
+      "success": true,
+      "sample_warnings": [
+        "--- WARNING: MYNN is set to mix scalars, turning off scalar_pblmix"
+      ]
+    },
+    "probe_1h_np4": {
+      "file": "/content/wrf_bench/results/rsl.out.0000_probe_1h_np4",
+      "success": true,
+      "cfl_count": 0,
+      "warning_count": 1,
+      "d01": {
+        "count": 100,
+        "total_s": 194.0412,
+        "mean_s": 1.94041,
+        "median_s": 1.47727,
+        "min_s": 1.35824,
+        "max_s": 9.91366,
+        "p95_s": 6.96052,
+        "first_3_s": [
+          9.91366,
+          1.71881,
+          1.90013
+        ],
+        "steady_mean_excl_first2_s": 1.86131
+      },
+      "d02": {
+        "count": 300,
+        "total_s": 116.1616,
+        "mean_s": 0.38721,
+        "median_s": 0.30691,
+        "min_s": 0.27548,
+        "max_s": 3.60139,
+        "p95_s": 0.39793,
+        "first_3_s": [
+          3.60139,
+          0.30574,
+          0.32291
+        ],
+        "steady_mean_excl_first2_s": 0.37669
+      }
+    },
+    "probe_1h_np8": {
+      "file": "/content/wrf_bench/results/rsl.out.0000_probe_1h_np8",
+      "success": true,
+      "cfl_count": 0,
+      "warning_count": 1,
+      "d01": {
+        "count": 100,
+        "total_s": 185.1895,
+        "mean_s": 1.85189,
+        "median_s": 1.37533,
+        "min_s": 1.24558,
+        "max_s": 8.711,
+        "p95_s": 6.25231,
+        "first_3_s": [
+          8.711,
+          1.66486,
+          1.30354
+        ],
+        "steady_mean_excl_first2_s": 1.78381
+      },
+      "d02": {
+        "count": 300,
+        "total_s": 110.8464,
+        "mean_s": 0.36949,
+        "median_s": 0.27266,
+        "min_s": 0.23878,
+        "max_s": 3.41119,
+        "p95_s": 0.53838,
+        "first_3_s": [
+          3.21888,
+          0.35746,
+          0.48709
+        ],
+        "steady_mean_excl_first2_s": 0.35997
+      }
+    }
+  },
+  "throughput_24h": {
+    "sim_seconds": 86400,
+    "wall_s": 4250.66,
+    "sum_d01_elapsed_s": 4246.2296,
+    "sum_d02_elapsed_s": 2629.0206,
+    "sum_d01_minus_wall_s": -4.43,
+    "sum_d01_ratio_to_wall": 0.99896,
+    "d01_is_nested_approx_wall": true,
+    "realtime_speedup": 20.3263,
+    "wall_min_per_sim_day": 70.84,
+    "total_column_steps": 98431200,
+    "column_steps_per_s": 23156.69,
+    "total_mass_cell_steps_3d": 4330972800,
+    "mass_cell_steps_3d_per_s": 1018894.2,
+    "mcell_steps_3d_per_s": 1.0189,
+    "d01_steps": 2400,
+    "d02_steps": 7200
+  },
+  "diagnostics": {
+    "d02": {
+      "n_files": 25,
+      "n_frames": 97,
+      "first_time": "2026-07-15_00:00:00",
+      "last_time": "2026-07-16_00:00:00",
+      "nan_inf_counts": {
+        "T2": 0,
+        "U10": 0,
+        "V10": 0,
+        "W": 0,
+        "RAINC": 0,
+        "RAINNC": 0,
+        "PSFC": 0
+      },
+      "total_nan_inf": 0,
+      "t2_min_k": 290.304,
+      "t2_max_k": 309.066,
+      "t2_min_c": 17.154,
+      "t2_max_c": 35.916,
+      "psfc_min_pa": 94389.3,
+      "psfc_max_pa": 100019.2,
+      "wspd10_max_ms": 13.858,
+      "wspd10_max_time": "2026-07-15_21:15:00",
+      "w_min_ms": -8.106,
+      "w_max_ms": 19.298,
+      "w_max_time": "2026-07-15_19:30:00",
+      "rain24h_max_mm": 83.799,
+      "rain24h_mean_mm": 1.447,
+      "rain24h_p95_mm": 8.03,
+      "rain_inc_max_mm": 31.838,
+      "rain_inc_max_time": "2026-07-15_20:45:00",
+      "frac_cells_gt_1mm": 0.17983,
+      "frac_cells_gt_10mm": 0.03998,
+      "grid_shape": [
+        102,
+        102
+      ]
+    },
+    "d01": {
+      "n_files": 2,
+      "n_frames": 25,
+      "first_time": "2026-07-15_00:00:00",
+      "last_time": "2026-07-16_00:00:00",
+      "nan_inf_counts": {
+        "T2": 0,
+        "U10": 0,
+        "V10": 0,
+        "W": 0,
+        "RAINC": 0,
+        "RAINNC": 0,
+        "PSFC": 0
+      },
+      "total_nan_inf": 0,
+      "t2_min_k": 287.94,
+      "t2_max_k": 309.533,
+      "t2_min_c": 14.79,
+      "t2_max_c": 36.383,
+      "psfc_min_pa": 86191.8,
+      "psfc_max_pa": 101573.0,
+      "wspd10_max_ms": 11.344,
+      "wspd10_max_time": "2026-07-16_00:00:00",
+      "w_min_ms": -0.783,
+      "w_max_ms": 1.38,
+      "w_max_time": "2026-07-15_23:00:00",
+      "rain24h_max_mm": 8.154,
+      "rain24h_mean_mm": 0.58,
+      "rain24h_p95_mm": 1.898,
+      "rain_inc_max_mm": 3.453,
+      "rain_inc_max_time": "2026-07-15_23:00:00",
+      "frac_cells_gt_1mm": 0.22294,
+      "frac_cells_gt_10mm": 0.0,
+      "grid_shape": [
+        99,
+        99
+      ]
+    }
+  },
+  "real_input_files": {
+    "wrfinput_d01": {
+      "bytes": 47372044,
+      "dims": {
+        "Time": 0,
+        "DateStrLen": 19,
+        "west_east": 99,
+        "south_north": 99,
+        "bottom_top": 44,
+        "bottom_top_stag": 45,
+        "soil_layers_stag": 4,
+        "dust_erosion_dimension": 3,
+        "west_east_stag": 100,
+        "south_north_stag": 100,
+        "DIM0010": 5,
+        "land_cat_stag": 21,
+        "soil_cat_stag": 16,
+        "num_ext_model_couple_dom_stag": 1
+      }
+    },
+    "wrfinput_d02": {
+      "bytes": 50282104,
+      "dims": {
+        "Time": 0,
+        "DateStrLen": 19,
+        "west_east": 102,
+        "south_north": 102,
+        "bottom_top": 44,
+        "bottom_top_stag": 45,
+        "soil_layers_stag": 4,
+        "dust_erosion_dimension": 3,
+        "west_east_stag": 103,
+        "south_north_stag": 103,
+        "DIM0010": 5,
+        "land_cat_stag": 21,
+        "soil_cat_stag": 16,
+        "num_ext_model_couple_dom_stag": 1
+      }
+    },
+    "wrfbdy_d01": {
+      "bytes": 78783248,
+      "dims": {
+        "Time": 0,
+        "DateStrLen": 19,
+        "south_north": 99,
+        "bottom_top": 44,
+        "bdy_width": 5,
+        "west_east_stag": 100,
+        "south_north_stag": 100,
+        "west_east": 99,
+        "bottom_top_stag": 45
+      }
+    }
+  }
+}

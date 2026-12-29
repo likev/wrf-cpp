@@ -1,0 +1,4 @@
+timestamp_s,cpu_total_pct,proc_cpu_pct,proc_rss_mb,sys_mem_used_mb,sys_mem_avail_mb,disk_used_mb,disk_read_mb,disk_write_mb
+0.0,100.0,0.0,1.4,1556.3,50657.8,1.0,0.0,0.0
+2.0,45.7,326.0,1432.9,2875.8,49338.2,1.0,15.12,120.61
+4.01,21.7,0.0,0.0,1559.6,50654.4,169.0,15.12,120.61

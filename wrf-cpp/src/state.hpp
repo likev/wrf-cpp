@@ -1,0 +1,513 @@
+#pragma once
+
+#include <cmath>
+#include <string>
+
+#include "config.hpp"
+#include "field.hpp"
+
+namespace wrf {
+
+/// Staggered WRF-ARW domain state with preallocated RK3, acoustic, and physics buffers.
+///
+/// Field shapes (k, j, i) with i unit-stride:
+/// - Mass/scalar 3D fields:  (nz,   ny,   nx)
+/// - U-staggered 3D fields:  (nz,   ny,   nx+1)
+/// - V-staggered 3D fields:  (nz,   ny+1, nx)
+/// - W/PH-staggered 3D:      (nz+1, ny,   nx)
+/// - Soil 3D fields:         (4,    ny,   nx)
+///
+/// Convention: `t` is WRF perturbation potential temperature `theta - 300.0` (K).
+/// Full dry/moist potential temperature is `theta = t + 300.0`.
+struct DomainState {
+    // Domain metadata
+    int id = 1;
+    int nx = 0;
+    int ny = 0;
+    int nz = 0;
+    int num_soil_layers = 4;
+    Real dx = static_cast<Real>(9000.0);
+    Real dy = static_cast<Real>(9000.0);
+    Real p_top = static_cast<Real>(5000.0);
+    Real cen_lat = static_cast<Real>(35.0);
+    Real cen_lon = static_cast<Real>(-97.0);
+    double sim_time_s = 0.0;
+    std::string start_time_str = "2024-06-21_12:00:00";
+
+    // Vertical eta coordinates (1D)
+    Field1D<Real> znu;   ///< Full-level (mass) eta coordinate (nz)
+    Field1D<Real> znw;   ///< Half-level (w) eta coordinate (nz+1)
+    Field1D<Real> dnw;   ///< Layer delta-eta between w levels (nz), negative in WRF
+    Field1D<Real> dn;    ///< Layer delta-eta between mass levels (nz)
+    Field1D<Real> rdnw;  ///< 1 / dnw (nz)
+    Field1D<Real> rdn;   ///< 1 / dn (nz)
+    Field1D<Real> c1h;   ///< Hybrid vertical coord coeff C1 on half (mass) levels (nz); pure sigma = 1
+    Field1D<Real> c2h;   ///< Hybrid vertical coord coeff C2 on half (mass) levels (nz); pure sigma = 0
+    Field1D<Real> c1f;   ///< Hybrid vertical coord coeff C1 on full (w) levels (nz+1); pure sigma = 1
+    Field1D<Real> c2f;   ///< Hybrid vertical coord coeff C2 on full (w) levels (nz+1); pure sigma = 0
+    Field1D<Real> dzs;   ///< Soil layer thicknesses (4)
+
+    // 2D static terrain, map scale factors, Coriolis, geolocation
+    Field2D<Real> hgt;    ///< Terrain elevation (m)
+    Field2D<Real> msft;   ///< Map factor on mass points
+    Field2D<Real> msfu;   ///< Map factor on u points (ny, nx+1)
+    Field2D<Real> msfv;   ///< Map factor on v points (ny+1, nx)
+    Field2D<Real> f;      ///< Coriolis parameter f = 2*Omega*sin(lat) (1/s)
+    Field2D<Real> e;      ///< Horizontal Coriolis parameter e = 2*Omega*cos(lat) (1/s)
+    Field2D<Real> xlat;   ///< Latitude (deg)
+    Field2D<Real> xlong;  ///< Longitude (deg)
+
+    // 3D base-state and diagnostic fields
+    Field3D<Real> pb;     ///< Base-state dry hydrostatic pressure (Pa) (nz,ny,nx)
+    Field3D<Real> phb;    ///< Base-state geopotential (m^2/s^2) (nz+1,ny,nx)
+    Field3D<Real> alb;    ///< Base-state inverse dry density (m^3/kg) (nz,ny,nx)
+    Field3D<Real> alt;    ///< Full inverse dry density (m^3/kg) (nz,ny,nx)
+    Field3D<Real> p;      ///< Perturbation pressure (Pa) (nz,ny,nx)
+    Field3D<Real> al;     ///< Perturbation inverse dry density (m^3/kg) (nz,ny,nx)
+    Field3D<Real> rho;    ///< Full air density (kg/m^3) (nz,ny,nx)
+    Field3D<Real> z;      ///< Cell-center geometric height AGL/MSL (m) (nz,ny,nx)
+    Field3D<Real> temp;   ///< Physical air temperature diagnostic (K) (nz,ny,nx)
+    Field3D<Real> ww;     ///< Coupled vertical coordinate velocity (Pa/s eq.) (nz+1,ny,nx)
+    Field3D<Real> eddy_k; ///< Smagorinsky eddy diffusivity/viscosity (m^2/s) (nz,ny,nx)
+
+    // 2D column dry mass (base, perturbation, total)
+    Field2D<Real> mub;    ///< Base-state dry air mass in column (Pa) (ny,nx)
+    Field2D<Real> mu;     ///< Perturbation dry air mass in column (Pa) (ny,nx)
+    Field2D<Real> mut;    ///< Total dry air mass = mub + mu (Pa) (ny,nx)
+
+    // 3D prognostic fields
+    Field3D<Real> u;      ///< West-east wind (m/s) (nz,ny,nx+1)
+    Field3D<Real> v;      ///< South-north wind (m/s) (nz,ny+1,nx)
+    Field3D<Real> w;      ///< Vertical wind (m/s) (nz+1,ny,nx)
+    Field3D<Real> ph;     ///< Perturbation geopotential (m^2/s^2) (nz+1,ny,nx)
+    Field3D<Real> t;      ///< Perturbation potential temperature theta - 300 (K) (nz,ny,nx)
+    Field3D<Real> qv;     ///< Water vapor mixing ratio (kg/kg)
+    Field3D<Real> qc;     ///< Cloud water mixing ratio (kg/kg)
+    Field3D<Real> qr;     ///< Rain water mixing ratio (kg/kg)
+    Field3D<Real> qi;     ///< Cloud ice mixing ratio (kg/kg)
+    Field3D<Real> qs;     ///< Snow mixing ratio (kg/kg)
+    Field3D<Real> qg;     ///< Graupel mixing ratio (kg/kg)
+
+    // Preallocated RK3 saved states (*_old)
+    Field3D<Real> u_old;
+    Field3D<Real> v_old;
+    Field3D<Real> w_old;
+    Field3D<Real> ph_old;
+    Field3D<Real> t_old;
+    Field2D<Real> mu_old;
+    Field3D<Real> qv_old;
+    Field3D<Real> qc_old;
+    Field3D<Real> qr_old;
+    Field3D<Real> qi_old;
+    Field3D<Real> qs_old;
+    Field3D<Real> qg_old;
+
+    // Preallocated tendencies (*_tend)
+    Field3D<Real> u_tend;
+    Field3D<Real> v_tend;
+    Field3D<Real> w_tend;
+    Field3D<Real> ph_tend;
+    Field3D<Real> t_tend;
+    Field2D<Real> mu_tend;
+    Field3D<Real> qv_tend;
+    Field3D<Real> qc_tend;
+    Field3D<Real> qr_tend;
+    Field3D<Real> qi_tend;
+    Field3D<Real> qs_tend;
+    Field3D<Real> qg_tend;
+
+    // Preallocated acoustic / scratch buffers (allocation-free time stepping)
+    Field3D<Real> u_save;
+    Field3D<Real> v_save;
+    Field3D<Real> w_save;
+    Field3D<Real> ph_save;
+    Field3D<Real> t_save;
+    Field2D<Real> mu_save;
+
+    Field3D<Real> scratch_s1;
+    Field3D<Real> scratch_s2;
+    Field3D<Real> scratch_w;
+    Field3D<Real> scratch_u;
+    Field3D<Real> scratch_v;
+    Field3D<Real> scratch_flux_x;
+    Field3D<Real> scratch_flux_y;
+    Field3D<Real> scratch_flux_z;
+    Field3D<Real> div3d;
+    Field2D<Real> scratch_2d;
+
+    // Surface, soil, radiation, PBL, cumulus diagnostics
+    Field2D<Real> tsk;     ///< Surface skin temperature (K)
+    Field3D<Real> tslb;    ///< Soil temperature (4, ny, nx) (K)
+    Field3D<Real> smois;   ///< Soil volumetric moisture (4, ny, nx) (m^3/m^3)
+    Field2D<Real> t2;      ///< 2-m temperature (K)
+    Field2D<Real> u10;     ///< 10-m u wind (m/s)
+    Field2D<Real> v10;     ///< 10-m v wind (m/s)
+    Field2D<Real> psfc;    ///< Surface pressure (Pa)
+    Field2D<Real> rainc;   ///< Accumulated cumulus precipitation (mm)
+    Field2D<Real> rainnc;  ///< Accumulated grid-scale precipitation (mm)
+    Field2D<Real> hfx;     ///< Upward sensible heat flux at surface (W/m^2)
+    Field2D<Real> qfx;     ///< Upward moisture flux at surface (kg/m^2/s)
+    Field2D<Real> ust;     ///< Friction velocity u* (m/s)
+    Field2D<Real> pblh;    ///< PBL height (m)
+    Field2D<Real> swdown;  ///< Downward shortwave flux at surface (W/m^2)
+    Field2D<Real> glw;     ///< Downward longwave flux at surface (W/m^2)
+    Field2D<Real> albedo;  ///< Surface albedo (0..1)
+    Field2D<Real> emiss;   ///< Surface emissivity (0..1)
+    Field2D<Real> z0;      ///< Roughness length (m)
+
+    Field3D<Real> lw_tend;      ///< Longwave radiative heating rate (K/s)
+    Field3D<Real> sw_tend;      ///< Shortwave radiative heating rate (K/s)
+    Field3D<Real> pbl_t_tend;   ///< PBL potential temperature tendency (K/s)
+    Field3D<Real> pbl_u_tend;   ///< PBL u-wind tendency (m/s^2) (nz,ny,nx+1)
+    Field3D<Real> pbl_v_tend;   ///< PBL v-wind tendency (m/s^2) (nz,ny+1,nx)
+    Field3D<Real> pbl_qv_tend;  ///< PBL water vapor tendency (kg/kg/s)
+    Field3D<Real> cu_t_tend;    ///< Cumulus potential temperature tendency (K/s)
+    Field3D<Real> cu_qv_tend;   ///< Cumulus water vapor tendency (kg/kg/s)
+    Field3D<Real> cu_qc_tend;   ///< Cumulus cloud water tendency (kg/kg/s)
+
+    Field2D<Real> xland;        ///< Land mask (1 = land, 2 = water)
+    Field2D<int> ivgtyp;        ///< Vegetation category (USGS/MODIS)
+    Field2D<int> isltyp;        ///< Soil category (STATSGO)
+
+    DomainState() = default;
+
+    explicit DomainState(const DomainConfig& cfg)
+        : id(cfg.id),
+          nx(cfg.nx),
+          ny(cfg.ny),
+          nz(cfg.nz),
+          num_soil_layers(4),
+          dx(cfg.dx),
+          dy(cfg.dy),
+          p_top(cfg.p_top),
+          cen_lat(cfg.cen_lat),
+          cen_lon(cfg.cen_lon),
+          znu(nz),
+          znw(nz + 1),
+          dnw(nz),
+          dn(nz),
+          rdnw(nz),
+          rdn(nz),
+          c1h(nz),
+          c2h(nz),
+          c1f(nz + 1),
+          c2f(nz + 1),
+          dzs(4),
+          hgt(ny, nx),
+          msft(ny, nx),
+          msfu(ny, nx + 1),
+          msfv(ny + 1, nx),
+          f(ny, nx),
+          e(ny, nx),
+          xlat(ny, nx),
+          xlong(ny, nx),
+          pb(nz, ny, nx),
+          phb(nz + 1, ny, nx),
+          alb(nz, ny, nx),
+          alt(nz, ny, nx),
+          p(nz, ny, nx),
+          al(nz, ny, nx),
+          rho(nz, ny, nx),
+          z(nz, ny, nx),
+          temp(nz, ny, nx),
+          ww(nz + 1, ny, nx),
+          eddy_k(nz, ny, nx),
+          mub(ny, nx),
+          mu(ny, nx),
+          mut(ny, nx),
+          u(nz, ny, nx + 1),
+          v(nz, ny + 1, nx),
+          w(nz + 1, ny, nx),
+          ph(nz + 1, ny, nx),
+          t(nz, ny, nx),
+          qv(nz, ny, nx),
+          qc(nz, ny, nx),
+          qr(nz, ny, nx),
+          qi(nz, ny, nx),
+          qs(nz, ny, nx),
+          qg(nz, ny, nx),
+          u_old(nz, ny, nx + 1),
+          v_old(nz, ny + 1, nx),
+          w_old(nz + 1, ny, nx),
+          ph_old(nz + 1, ny, nx),
+          t_old(nz, ny, nx),
+          mu_old(ny, nx),
+          qv_old(nz, ny, nx),
+          qc_old(nz, ny, nx),
+          qr_old(nz, ny, nx),
+          qi_old(nz, ny, nx),
+          qs_old(nz, ny, nx),
+          qg_old(nz, ny, nx),
+          u_tend(nz, ny, nx + 1),
+          v_tend(nz, ny + 1, nx),
+          w_tend(nz + 1, ny, nx),
+          ph_tend(nz + 1, ny, nx),
+          t_tend(nz, ny, nx),
+          mu_tend(ny, nx),
+          qv_tend(nz, ny, nx),
+          qc_tend(nz, ny, nx),
+          qr_tend(nz, ny, nx),
+          qi_tend(nz, ny, nx),
+          qs_tend(nz, ny, nx),
+          qg_tend(nz, ny, nx),
+          u_save(nz, ny, nx + 1),
+          v_save(nz, ny + 1, nx),
+          w_save(nz + 1, ny, nx),
+          ph_save(nz + 1, ny, nx),
+          t_save(nz, ny, nx),
+          mu_save(ny, nx),
+          scratch_s1(nz, ny, nx),
+          scratch_s2(nz, ny, nx),
+          scratch_w(nz + 1, ny, nx),
+          scratch_u(nz, ny, nx + 1),
+          scratch_v(nz, ny + 1, nx),
+          scratch_flux_x(nz, ny, nx + 1),
+          scratch_flux_y(nz, ny + 1, nx),
+          scratch_flux_z(nz + 1, ny, nx),
+          div3d(nz, ny, nx),
+          scratch_2d(ny, nx),
+          tsk(ny, nx),
+          tslb(4, ny, nx),
+          smois(4, ny, nx),
+          t2(ny, nx),
+          u10(ny, nx),
+          v10(ny, nx),
+          psfc(ny, nx),
+          rainc(ny, nx),
+          rainnc(ny, nx),
+          hfx(ny, nx),
+          qfx(ny, nx),
+          ust(ny, nx),
+          pblh(ny, nx),
+          swdown(ny, nx),
+          glw(ny, nx),
+          albedo(ny, nx),
+          emiss(ny, nx),
+          z0(ny, nx),
+          lw_tend(nz, ny, nx),
+          sw_tend(nz, ny, nx),
+          pbl_t_tend(nz, ny, nx),
+          pbl_u_tend(nz, ny, nx + 1),
+          pbl_v_tend(nz, ny + 1, nx),
+          pbl_qv_tend(nz, ny, nx),
+          cu_t_tend(nz, ny, nx),
+          cu_qv_tend(nz, ny, nx),
+          cu_qc_tend(nz, ny, nx),
+          xland(ny, nx),
+          ivgtyp(ny, nx),
+          isltyp(ny, nx) {
+        c1h.fill(static_cast<Real>(1.0));
+        c2h.fill(static_cast<Real>(0.0));
+        c1f.fill(static_cast<Real>(1.0));
+        c2f.fill(static_cast<Real>(0.0));
+        msft.fill(static_cast<Real>(1.0));
+        msfu.fill(static_cast<Real>(1.0));
+        msfv.fill(static_cast<Real>(1.0));
+        xland.fill(static_cast<Real>(1.0));
+        ivgtyp.fill(10);  // Grasslands
+        isltyp.fill(6);   // Loam
+        albedo.fill(static_cast<Real>(0.20));
+        emiss.fill(static_cast<Real>(0.95));
+        z0.fill(static_cast<Real>(0.10));
+        dzs(0) = static_cast<Real>(0.1);
+        dzs(1) = static_cast<Real>(0.3);
+        dzs(2) = static_cast<Real>(0.6);
+        dzs(3) = static_cast<Real>(1.0);
+    }
+
+    /// Initialize a hydrostatically balanced US Standard Atmosphere with optional warm bubble.
+    void init_synthetic_standard_atmosphere(bool add_warm_bubble = false) {
+        constexpr double g = 9.81;
+        constexpr double Rd = 287.05;
+        constexpr double Cp = 1004.5;
+        constexpr double p0 = 100000.0;
+        constexpr double kappa = Rd / Cp;
+        constexpr double t_base_offset = 300.0;
+        constexpr double ps_ref = 101325.0;
+        constexpr double ts_ref = 296.0;
+        constexpr double lapse = 0.0065;  // K/m in troposphere
+        constexpr double z_trop = 11000.0;
+        constexpr double t_trop = ts_ref - lapse * z_trop;
+        constexpr double omega = 7.292115e-5;
+        constexpr double deg2rad = 3.14159265358979323846 / 180.0;
+
+        // Stretched eta levels (higher resolution in boundary layer)
+        for (int k = 0; k <= nz; ++k) {
+            const double frac = static_cast<double>(k) / static_cast<double>(nz);
+            // Smooth stretching: znw=1 at surface, znw=0 at top
+            const double s = 1.0 - frac;
+            znw(k) = static_cast<Real>(s * s * (0.4 + 0.6 * s));
+        }
+        znw(0) = static_cast<Real>(1.0);
+        znw(nz) = static_cast<Real>(0.0);
+
+        for (int k = 0; k < nz; ++k) {
+            dnw(k) = znw(k + 1) - znw(k);  // Negative, matching WRF-ARW
+            rdnw(k) = static_cast<Real>(1.0) / dnw(k);
+            znu(k) = static_cast<Real>(0.5) * (znw(k) + znw(k + 1));
+        }
+        for (int k = 0; k < nz; ++k) {
+            if (k == 0) {
+                dn(k) = dnw(k);
+            } else {
+                dn(k) = znu(k) - znu(k - 1);
+            }
+            rdn(k) = static_cast<Real>(1.0) / dn(k);
+        }
+
+        const double mub_val = ps_ref - static_cast<double>(p_top);
+        const double lat_rad = static_cast<double>(cen_lat) * deg2rad;
+        const Real f_val = static_cast<Real>(2.0 * omega * std::sin(lat_rad));
+        const Real e_val = static_cast<Real>(2.0 * omega * std::cos(lat_rad));
+
+        hgt.zero();
+        c1h.fill(static_cast<Real>(1.0));
+        c2h.fill(static_cast<Real>(0.0));
+        c1f.fill(static_cast<Real>(1.0));
+        c2f.fill(static_cast<Real>(0.0));
+        msft.fill(static_cast<Real>(1.0));
+        msfu.fill(static_cast<Real>(1.0));
+        msfv.fill(static_cast<Real>(1.0));
+        f.fill(f_val);
+        e.fill(e_val);
+        mub.fill(static_cast<Real>(mub_val));
+        mu.zero();
+        mut.fill(static_cast<Real>(mub_val));
+        psfc.fill(static_cast<Real>(ps_ref));
+
+        const double p_trop = ps_ref * std::pow(t_trop / ts_ref, g / (Rd * lapse));
+        auto temp_from_p = [&](double pres) {
+            if (pres >= p_trop) {
+                return ts_ref * std::pow(pres / ps_ref, Rd * lapse / g);
+            }
+            return t_trop;
+        };
+
+        for (int j = 0; j < ny; ++j) {
+            const double dy_km = (j - 0.5 * (ny - 1)) * static_cast<double>(dy) / 1000.0;
+            const double lat = static_cast<double>(cen_lat) + dy_km / 111.195;
+            const double cos_lat = std::max(0.1, std::cos(lat * deg2rad));
+            for (int i = 0; i < nx; ++i) {
+                const double dx_km = (i - 0.5 * (nx - 1)) * static_cast<double>(dx) / 1000.0;
+                xlat(j, i) = static_cast<Real>(lat);
+                xlong(j, i) = static_cast<Real>(static_cast<double>(cen_lon) + dx_km / (111.195 * cos_lat));
+
+                // Integrate base-state geopotential hydrostatically from surface
+                phb(0, j, i) = static_cast<Real>(0.0);
+                for (int k = 0; k < nz; ++k) {
+                    const double pb_k = static_cast<double>(znu(k)) * mub_val + static_cast<double>(p_top);
+                    const double tk = temp_from_p(pb_k);
+                    const double theta_k = tk * std::pow(p0 / pb_k, kappa);
+                    const double alb_k = Rd * tk / pb_k;
+                    const double dphb = -mub_val * alb_k * static_cast<double>(dnw(k));
+
+                    pb(k, j, i) = static_cast<Real>(pb_k);
+                    alb(k, j, i) = static_cast<Real>(alb_k);
+                    alt(k, j, i) = static_cast<Real>(alb_k);
+                    al(k, j, i) = static_cast<Real>(0.0);
+                    p(k, j, i) = static_cast<Real>(0.0);
+                    rho(k, j, i) = static_cast<Real>(1.0 / alb_k);
+                    temp(k, j, i) = static_cast<Real>(tk);
+                    t(k, j, i) = static_cast<Real>(theta_k - t_base_offset);
+                    phb(k + 1, j, i) = static_cast<Real>(static_cast<double>(phb(k, j, i)) + dphb);
+                    ph(k, j, i) = static_cast<Real>(0.0);
+                    const double zk = 0.5 * (static_cast<double>(phb(k, j, i)) +
+                                             static_cast<double>(phb(k + 1, j, i))) / g;
+                    z(k, j, i) = static_cast<Real>(zk);
+
+                    // Low-level moisture profile favoring modest convective instability
+                    const double qv_sfc = 0.014;
+                    const double qv_val = qv_sfc * std::exp(-zk / 2500.0);
+                    qv(k, j, i) = static_cast<Real>(qv_val);
+                }
+                ph(nz, j, i) = static_cast<Real>(0.0);
+
+                // Surface / soil initialization
+                tsk(j, i) = static_cast<Real>(ts_ref + 2.0);
+                t2(j, i) = static_cast<Real>(ts_ref);
+                tslb(0, j, i) = static_cast<Real>(ts_ref + 1.0);
+                tslb(1, j, i) = static_cast<Real>(ts_ref - 1.0);
+                tslb(2, j, i) = static_cast<Real>(ts_ref - 3.0);
+                tslb(3, j, i) = static_cast<Real>(ts_ref - 5.0);
+                smois(0, j, i) = static_cast<Real>(0.28);
+                smois(1, j, i) = static_cast<Real>(0.30);
+                smois(2, j, i) = static_cast<Real>(0.32);
+                smois(3, j, i) = static_cast<Real>(0.34);
+                ust(j, i) = static_cast<Real>(0.25);
+                pblh(j, i) = static_cast<Real>(800.0);
+            }
+        }
+
+        // Gentle westerly shear profile for realism
+        for (int k = 0; k < nz; ++k) {
+            const double z_approx = 0.5 * (static_cast<double>(phb(k, ny / 2, nx / 2)) +
+                                           static_cast<double>(phb(k + 1, ny / 2, nx / 2))) / g;
+            const Real u_prof = static_cast<Real>(4.0 + 12.0 * std::min(1.0, z_approx / 10000.0));
+            for (int j = 0; j < ny; ++j) {
+                for (int i = 0; i <= nx; ++i) {
+                    u(k, j, i) = u_prof;
+                }
+            }
+        }
+        v.zero();
+        w.zero();
+        ww.zero();
+        qc.zero();
+        qr.zero();
+        qi.zero();
+        qs.zero();
+        qg.zero();
+        rainc.zero();
+        rainnc.zero();
+        hfx.zero();
+        qfx.zero();
+        swdown.zero();
+        glw.zero();
+        lw_tend.zero();
+        sw_tend.zero();
+        pbl_t_tend.zero();
+        pbl_u_tend.zero();
+        pbl_v_tend.zero();
+        pbl_qv_tend.zero();
+        cu_t_tend.zero();
+        cu_qv_tend.zero();
+        cu_qc_tend.zero();
+        eddy_k.zero();
+
+        for (int j = 0; j < ny; ++j) {
+            for (int i = 0; i < nx; ++i) {
+                u10(j, i) = static_cast<Real>(0.5) * (u(0, j, i) + u(0, j, i + 1));
+                v10(j, i) = static_cast<Real>(0.5) * (v(0, j, i) + v(0, j + 1, i));
+            }
+        }
+
+        if (add_warm_bubble) {
+            const double cx = 0.5 * (nx - 1) * static_cast<double>(dx);
+            const double cy = 0.5 * (ny - 1) * static_cast<double>(dy);
+            const double cz = 2000.0;
+            const double rx = 18000.0;
+            const double ry = 18000.0;
+            const double rz = 1500.0;
+            const double dtheta_max = 3.0;
+            for (int k = 0; k < nz; ++k) {
+                for (int j = 0; j < ny; ++j) {
+                    const double y_m = j * static_cast<double>(dy) - cy;
+                    for (int i = 0; i < nx; ++i) {
+                        const double x_m = i * static_cast<double>(dx) - cx;
+                        const double z_m = static_cast<double>(z(k, j, i)) - cz;
+                        const double r2 = (x_m * x_m) / (rx * rx) +
+                                          (y_m * y_m) / (ry * ry) +
+                                          (z_m * z_m) / (rz * rz);
+                        if (r2 < 1.0) {
+                            const double c = std::cos(0.5 * 3.14159265358979323846 * std::sqrt(r2));
+                            t(k, j, i) = static_cast<Real>(static_cast<double>(t(k, j, i)) +
+                                                           dtheta_max * c * c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+}  // namespace wrf
