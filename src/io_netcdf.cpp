@@ -611,9 +611,64 @@ bool load_wrfinput(const std::string& path, DomainState& s, std::string* err) {
     read_field2d(nc.id, "XLAT", s.xlat, 0, false, err);
     read_field2d(nc.id, "XLONG", s.xlong, 0, false, err);
     read_field1d(nc.id, "DZS", s.dzs, 0, false, err);
-    read_field2d(nc.id, "ALBBCK", s.albedo, 0, false, err);
-    read_field2d(nc.id, "ALBEDO", s.albedo, 0, false, err);
     read_field2d(nc.id, "EMISS", s.emiss, 0, false, err);
+
+    // Optional albedo: prefer ALBEDO when populated (> 0.01), fallback to ALBBCK, clamp [0.05, 0.85]
+    {
+        read_field2d(nc.id, "ALBBCK", s.albedo, 0, false, err);
+        int alb_varid = -1;
+        if (nc_inq_varid(nc.id, "ALBEDO", &alb_varid) == NC_NOERR) {
+            Field2D<Real> alb_tmp(s.ny, s.nx);
+            if (read_field2d(nc.id, "ALBEDO", alb_tmp, 0, false, err)) {
+                const std::size_t n2 = alb_tmp.size();
+                const Real* __restrict__ src = alb_tmp.data();
+                Real* __restrict__ dst = s.albedo.data();
+                Real max_alb = static_cast<Real>(0.0);
+                for (std::size_t idx = 0; idx < n2; ++idx) {
+                    if (src[idx] > max_alb) max_alb = src[idx];
+                }
+                if (max_alb > static_cast<Real>(0.01)) {
+                    for (std::size_t idx = 0; idx < n2; ++idx) {
+                        if (src[idx] > static_cast<Real>(0.0)) dst[idx] = src[idx];
+                    }
+                }
+            }
+        }
+        Real* __restrict__ ap = s.albedo.data();
+        const std::size_t n2 = s.albedo.size();
+        for (std::size_t idx = 0; idx < n2; ++idx) {
+            ap[idx] = std::clamp(ap[idx], static_cast<Real>(0.05), static_cast<Real>(0.85));
+        }
+    }
+
+    // Optional Noah-MP 2D land-surface fields with safe physical clamps
+    auto clamp_field2d = [](Field2D<Real>& f, Real lo, Real hi) {
+        Real* __restrict__ p = f.data();
+        const std::size_t n = f.size();
+        for (std::size_t i = 0; i < n; ++i) p[i] = std::clamp(p[i], lo, hi);
+    };
+
+    read_field2d(nc.id, "VEGFRA", s.vegfra, 0, false, err);
+    clamp_field2d(s.vegfra, static_cast<Real>(0.0), static_cast<Real>(100.0));
+
+    {
+        int tmn_varid = -1;
+        if (nc_inq_varid(nc.id, "TMN", &tmn_varid) == NC_NOERR) {
+            if (!read_field2d(nc.id, "TMN", s.tmn, 0, false, err)) return false;
+        } else {
+            // Fallback to deepest soil layer temperature (TSLB layer 3)
+            for (int j = 0; j < s.ny; ++j) {
+                for (int i = 0; i < s.nx; ++i) s.tmn(j, i) = s.tslb(3, j, i);
+            }
+        }
+        clamp_field2d(s.tmn, static_cast<Real>(220.0), static_cast<Real>(330.0));
+    }
+
+    read_field2d(nc.id, "CANWAT", s.canwat, 0, false, err);
+    clamp_field2d(s.canwat, static_cast<Real>(0.0), static_cast<Real>(2.0));
+
+    read_field2d(nc.id, "LAI", s.lai, 0, false, err);
+    clamp_field2d(s.lai, static_cast<Real>(0.05), static_cast<Real>(8.0));
 
     // Optional hydrometeors (absent in initial real.exe files -> zero)
     bool has_hyd = false;
@@ -628,7 +683,30 @@ bool load_wrfinput(const std::string& path, DomainState& s, std::string* err) {
     if (!read_field3d(nc.id, "QGRAUP", s.qg, 0, false, err, &has_hyd)) return false;
     if (!has_hyd) s.qg.zero();
 
-    // Clamp mixing ratios non-negative
+    // Optional 2-moment number concentrations (# / kg dry air)
+    auto read_or_diag_num = [&](const char* var_name, Field3D<Real>& n_field,
+                                const Field3D<Real>& q_field, double rho_x, double d_typ) -> bool {
+        bool has_n = false;
+        if (!read_field3d(nc.id, var_name, n_field, 0, false, err, &has_n)) return false;
+        if (!has_n) {
+            constexpr double kPiOver6 = 3.14159265358979323846 / 6.0;
+            const double inv_mass = 1.0 / (kPiOver6 * rho_x * d_typ * d_typ * d_typ);
+            const Real* __restrict__ qp = q_field.data();
+            Real* __restrict__ np = n_field.data();
+            const std::size_t n = q_field.size();
+            for (std::size_t i = 0; i < n; ++i) {
+                const double qv = static_cast<double>(qp[i]);
+                np[i] = (qv > 1e-12) ? static_cast<Real>(qv * inv_mass) : static_cast<Real>(0.0);
+            }
+        }
+        return true;
+    };
+    if (!read_or_diag_num("QNR", s.nr, s.qr, 1000.0, 1.0e-3)) return false;
+    if (!read_or_diag_num("QNI", s.ni, s.qi, 500.0, 6.0e-5)) return false;
+    if (!read_or_diag_num("QNS", s.ns, s.qs, 100.0, 1.0e-3)) return false;
+    if (!read_or_diag_num("QNG", s.ng, s.qg, 400.0, 1.0e-3)) return false;
+
+    // Clamp mixing ratios and number concentrations non-negative
     auto clamp_nonneg = [](Field3D<Real>& q) {
         Real* __restrict__ p = q.data();
         const std::size_t n = q.size();
@@ -642,6 +720,10 @@ bool load_wrfinput(const std::string& path, DomainState& s, std::string* err) {
     clamp_nonneg(s.qi);
     clamp_nonneg(s.qs);
     clamp_nonneg(s.qg);
+    clamp_nonneg(s.nr);
+    clamp_nonneg(s.ni);
+    clamp_nonneg(s.ns);
+    clamp_nonneg(s.ng);
 
     // Derived vertical reciprocal metrics
     for (int k = 0; k < s.nz; ++k) {
@@ -837,8 +919,16 @@ bool check_state_finite(const DomainState& s, std::string& msg) {
     if (!check_array_finite(s.qi, "qi", s.nz, s.ny, s.nx, msg)) return false;
     if (!check_array_finite(s.qs, "qs", s.nz, s.ny, s.nx, msg)) return false;
     if (!check_array_finite(s.qg, "qg", s.nz, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.nr, "nr", s.nz, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.ni, "ni", s.nz, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.ns, "ns", s.nz, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.ng, "ng", s.nz, s.ny, s.nx, msg)) return false;
 
-    // Key diagnostic fields
+    // Key diagnostic and land-surface fields
+    if (!check_array_finite(s.vegfra, "vegfra", 1, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.tmn, "tmn", 1, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.canwat, "canwat", 1, s.ny, s.nx, msg)) return false;
+    if (!check_array_finite(s.lai, "lai", 1, s.ny, s.nx, msg)) return false;
     if (!check_array_finite(s.mut, "mut", 1, s.ny, s.nx, msg)) return false;
     if (!check_array_finite(s.p, "p", s.nz, s.ny, s.nx, msg)) return false;
     if (!check_array_finite(s.al, "al", s.nz, s.ny, s.nx, msg)) return false;
@@ -889,7 +979,13 @@ WrfOutWriter::WrfOutWriter(WrfOutWriter&& other) noexcept
       var_qg_(other.var_qg_),
       var_rainc_(other.var_rainc_),
       var_rainnc_(other.var_rainnc_),
-      var_psfc_(other.var_psfc_) {
+      var_psfc_(other.var_psfc_),
+      var_swdown_(other.var_swdown_),
+      var_glw_(other.var_glw_),
+      var_hfx_(other.var_hfx_),
+      var_qfx_(other.var_qfx_),
+      var_tsk_(other.var_tsk_),
+      var_pblh_(other.var_pblh_) {
     other.ncid_ = -1;
     other.enabled_ = false;
     other.frame_in_file_ = 0;
@@ -921,6 +1017,12 @@ WrfOutWriter& WrfOutWriter::operator=(WrfOutWriter&& other) noexcept {
         var_rainc_ = other.var_rainc_;
         var_rainnc_ = other.var_rainnc_;
         var_psfc_ = other.var_psfc_;
+        var_swdown_ = other.var_swdown_;
+        var_glw_ = other.var_glw_;
+        var_hfx_ = other.var_hfx_;
+        var_qfx_ = other.var_qfx_;
+        var_tsk_ = other.var_tsk_;
+        var_pblh_ = other.var_pblh_;
         other.ncid_ = -1;
         other.enabled_ = false;
         other.frame_in_file_ = 0;
@@ -983,7 +1085,13 @@ bool WrfOutWriter::open_next_file(const DomainState& s, double sim_time_s, std::
         !define_var_float(ncid_, "QGRAUP", 4, dims_3d, "kg kg-1", "Graupel mixing ratio", var_qg_, err) ||
         !define_var_float(ncid_, "RAINC", 3, dims_2d, "mm", "ACCUMULATED TOTAL CUMULUS PRECIPITATION", var_rainc_, err) ||
         !define_var_float(ncid_, "RAINNC", 3, dims_2d, "mm", "ACCUMULATED TOTAL GRID SCALE PRECIPITATION", var_rainnc_, err) ||
-        !define_var_float(ncid_, "PSFC", 3, dims_2d, "Pa", "SFC PRESSURE", var_psfc_, err)) {
+        !define_var_float(ncid_, "PSFC", 3, dims_2d, "Pa", "SFC PRESSURE", var_psfc_, err) ||
+        !define_var_float(ncid_, "SWDOWN", 3, dims_2d, "W m-2", "DOWNWARD SHORT WAVE FLUX AT GROUND SURFACE", var_swdown_, err) ||
+        !define_var_float(ncid_, "GLW", 3, dims_2d, "W m-2", "DOWNWARD LONG WAVE FLUX AT GROUND SURFACE", var_glw_, err) ||
+        !define_var_float(ncid_, "HFX", 3, dims_2d, "W m-2", "UPWARD HEAT FLUX AT THE SURFACE", var_hfx_, err) ||
+        !define_var_float(ncid_, "QFX", 3, dims_2d, "kg m-2 s-1", "UPWARD MOISTURE FLUX AT THE SURFACE", var_qfx_, err) ||
+        !define_var_float(ncid_, "TSK", 3, dims_2d, "K", "SURFACE SKIN TEMPERATURE", var_tsk_, err) ||
+        !define_var_float(ncid_, "PBLH", 3, dims_2d, "m", "PBL HEIGHT", var_pblh_, err)) {
         close();
         return false;
     }
@@ -1046,7 +1154,13 @@ bool WrfOutWriter::write_frame(const DomainState& s, double sim_time_s, std::str
         !write_field3d_float(ncid_, var_qg_, idx, s.qg, scratch, "QGRAUP", err) ||
         !write_field2d_float(ncid_, var_rainc_, idx, s.rainc, scratch, "RAINC", err) ||
         !write_field2d_float(ncid_, var_rainnc_, idx, s.rainnc, scratch, "RAINNC", err) ||
-        !write_field2d_float(ncid_, var_psfc_, idx, s.psfc, scratch, "PSFC", err)) {
+        !write_field2d_float(ncid_, var_psfc_, idx, s.psfc, scratch, "PSFC", err) ||
+        !write_field2d_float(ncid_, var_swdown_, idx, s.swdown, scratch, "SWDOWN", err) ||
+        !write_field2d_float(ncid_, var_glw_, idx, s.glw, scratch, "GLW", err) ||
+        !write_field2d_float(ncid_, var_hfx_, idx, s.hfx, scratch, "HFX", err) ||
+        !write_field2d_float(ncid_, var_qfx_, idx, s.qfx, scratch, "QFX", err) ||
+        !write_field2d_float(ncid_, var_tsk_, idx, s.tsk, scratch, "TSK", err) ||
+        !write_field2d_float(ncid_, var_pblh_, idx, s.pblh, scratch, "PBLH", err)) {
         return false;
     }
 

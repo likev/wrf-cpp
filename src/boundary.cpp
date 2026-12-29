@@ -786,12 +786,16 @@ void apply_lateral_boundary_d01(
         for (int i = s.nx - Wm; i < s.nx; ++i) mut_r[i] = mub_r[i] + mu_r[i];
     }
 
-    // Zero-gradient outer edge and non-negative enforcement for hydrometeors
+    // Zero-gradient outer edge and non-negative enforcement for hydrometeors & number concentrations
     apply_zero_grad_nonneg_scalar(s.qc, W);
     apply_zero_grad_nonneg_scalar(s.qr, W);
     apply_zero_grad_nonneg_scalar(s.qi, W);
     apply_zero_grad_nonneg_scalar(s.qs, W);
     apply_zero_grad_nonneg_scalar(s.qg, W);
+    apply_zero_grad_nonneg_scalar(s.nr, W);
+    apply_zero_grad_nonneg_scalar(s.ni, W);
+    apply_zero_grad_nonneg_scalar(s.ns, W);
+    apply_zero_grad_nonneg_scalar(s.ng, W);
 }
 
 void apply_nested_boundary_d02(
@@ -829,6 +833,10 @@ void apply_nested_boundary_d02(
     apply_nest_map_3d(child.qi, parent.qi, cache.mass, true);
     apply_nest_map_3d(child.qs, parent.qs, cache.mass, true);
     apply_nest_map_3d(child.qg, parent.qg, cache.mass, true);
+    apply_nest_map_3d(child.nr, parent.nr, cache.mass, true);
+    apply_nest_map_3d(child.ni, parent.ni, cache.mass, true);
+    apply_nest_map_3d(child.ns, parent.ns, cache.mass, true);
+    apply_nest_map_3d(child.ng, parent.ng, cache.mass, true);
 
     const int Wm = std::min({W, child.nx / 2, child.ny / 2});
     for (int j = 0; j < Wm; ++j) {

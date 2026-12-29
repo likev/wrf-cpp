@@ -2,7 +2,7 @@
 
 A standalone **C++20 + OpenMP** rewrite of the **WRF-ARW** non-hydrostatic convective weather model focused on **300 × 300 km local convective rainstorm forecasting** (nested `9 km → 3 km`). It reads real WRF preprocessing files (`wrfinput_d01`, `wrfinput_d02`, `wrfbdy_d01`) directly and writes classic NetCDF-3 (`NC_64BIT_OFFSET`) `wrfout` files.
 
-On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` (`v5b_lto`) runs a full **24-hour real-data nested forecast in `18.57 min` (`77.53×` real-time)** — **`3.81×` faster** than Fortran WRF v4.8.1 (`70.84 min`) using **`19.7×` less RAM (`312.9 MiB` vs `6,150.3 MiB`)** and compiling **`66.7×` faster (`17.48 s` vs `19m 27s`)**.
+On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` runs a full **24-hour real-data nested forecast** in **`25.22 min` (`57.09×` real-time) with `v6` Physics Realism** (**`2.81×` faster** than Fortran WRF v4.8.1's `70.84 min`, **`16.4×` less RAM**) — and `18.57 min` (`77.53×` real-time, `3.81×` faster, `19.7×` less RAM) with streamlined `v5b_lto` physics — compiling **`57×–67×` faster (`17–20 s` vs `19m 27s`)**.
 
 ---
 
@@ -10,28 +10,29 @@ On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` (`v5b_lt
 
 Tested on the exact same Oklahoma convective case (`2026-07-15_00:00:00` → `2026-07-16_00:00:00`; `d01` 9 km: `99×99×44`, `dt=36 s`; `d02` 3 km: `102×102×44`, `dt=12 s`; `history_interval=60, 15 min`; zero NaN/Inf/CFL errors):
 
-| Metric | Fortran WRF v4.8.1 (`-np 8`) | `wrf_cpp` `v5b_lto` (Xeon, 8t) | **`wrf_cpp` `v5b_lto` (EPYC, 8t)** | EPYC vs WRF *(same CPU)* |
+| Metric | Fortran WRF v4.8.1 (`-np 8`) | `wrf_cpp` `v5b_lto` (EPYC, 8t) | **`wrf_cpp` `v6` (EPYC, 8t)** | `v6` vs WRF *(same CPU)* |
 | :--- | ---: | ---: | ---: | :--- |
-| **CPU (4c/8t, 50 GiB)** | AMD EPYC 7B12 | Intel Xeon 2.20 GHz | **AMD EPYC 7B12** | **same CPU class** |
-| **Compile time** | `19m 26.76s` | `~13–15 s` | **`17.48 s`** *(with LTO)* | **`66.7×` faster** |
-| **Executable size** | `57.09 MB` | `0.64 MB` | **`0.64 MB`** | **`89.5×` smaller** |
-| **24h Wall time** | `4,250.66 s` (`70.84 min`) | `2,189.00 s` (`36.48 min`) | **`1,114.46 s` (`18.57 min`)** | **`3.81×` faster** *(1h: `4.18×`)* |
-| **Real-time speedup** | `20.33×` | `39.47×` | **`77.53×`** *(1h: `85.49×`)* | **`3.81×`** |
-| **Throughput (`Mcell-steps/s`)** | `1.0189 M` | `1.9785 M` | **`3.8862 M`** *(1h: `4.286 M`)* | **`3.81×`** |
-| **Peak RSS memory** | `6,150.3 MiB` | `313.0 MiB` | **`312.9 MiB`** | **`19.7×` less RAM** |
-| **24h NetCDF output** | `6.74 GiB` | `1.68 GiB` | **`1.68 GiB`** (`14` fields) | **`4.0×` smaller** |
+| **CPU (4c/8t, 50 GiB)** | AMD EPYC 7B12 | AMD EPYC 7B12 | **AMD EPYC 7B12** | **same CPU class** |
+| **Compile time** | `19m 26.76s` | `17.48 s` *(with LTO)* | **`20.46 s`** *(with LTO)* | **`57.0×` faster** |
+| **Executable size** | `57.09 MB` | `0.64 MB` | **`0.67 MB`** | **`85.0×` smaller** |
+| **24h Wall time** | `4,250.66 s` (`70.84 min`) | `1,114.46 s` (`18.57 min`) | **`1,513.38 s` (`25.22 min`)** | **`2.81×` faster** *(1h: `3.10×`)* |
+| **Real-time speedup** | `20.33×` | `77.53×` | **`57.09×`** *(sim `57.11×`)* | **`2.81×`** |
+| **Throughput (`Mcell-steps/s`)** | `1.0189 M` | `3.8862 M` | **`2.8618 M`** *(sim `2.863 M`)* | **`2.81×`** |
+| **Peak RSS memory** | `6,150.3 MiB` | `312.9 MiB` | **`376.1 MiB`** | **`16.4×` less RAM** |
+| **24h NetCDF output** | `6.74 GiB` | `1.68 GiB` (`14` fields) | **`1.71 GiB`** (`20` fields) | **`3.9×` smaller** |
+| **`d01` / `d02` 24h peak rain** | `8.15 / 83.8 mm` *(MRMS 3 km: `64.8 mm`)* | `425.3 / 430.0 mm` | **`17.1 / 119.4 mm`** *(3×3 avg **`69.8 mm`**)* | cold pools + propagation |
 
-> **Scope note:** `wrf_cpp` uses a streamlined 6-component convective physics suite rather than WRF's full multi-thousand-line Thompson/RRTMG/MYNN/Noah stack, and writes the 14 requested history variables (`T2, U10, V10, W, T, QVAPOR, QCLOUD, QRAIN, QICE, QSNOW, QGRAUP, RAINC, RAINNC, PSFC` + `Times`). Builds preserve strict IEEE NaN/Inf semantics (no `-ffast-math`). See the full disclosure and `v0 → v5b_lto` progression in [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md).
+> **Scope note:** `v6` implements a self-contained C++20 2-moment bulk microphysics (with prognostic `nr/ni/ns/ng` and cold-pool evaporation), Noah-MP-inspired 3-pathway evapotranspiration, 10-band RRTMGP-style radiation, and scale-aware Grell-Freitas cumulus (`d01` only), writing 20 history variables (`14` core + `SWDOWN, GLW, HFX, QFX, TSK, PBLH` + `Times`). Builds preserve strict IEEE NaN/Inf semantics (no `-ffast-math`). See the full 4-way Real Obs vs WRF vs `v5b_lto` vs `v6` analysis and `v0 → v6` progression in [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md).
 
 ---
 
 ## Features & Architecture
 
 - **Dynamics (`src/dynamics.cpp`):** WRF-ARW staggered Arakawa-C `RK3` solver, Klemp-Wilhelmson split-explicit acoustic sub-stepping with vertically implicit Thomas solver, `hybrid_opt=2` vertical coordinate, exact dry-`alt_d` EOS (`Rv/Rd`), Eq. (2.27) moist vertical momentum, 5th-order horizontal / 3rd-order vertical upwind advection with positive-definite scalar limiter and sliding-row fused flux evaluation, Coriolis, Smagorinsky 2D mixing, Rayleigh upper damping, and `w_damping`.
-- **Physics (`src/physics.cpp`):** Fused OpenMP column-striped (`ColStrip` AVX2 SIMD) 6-component convective suite — 6-species bulk mixed-phase microphysics with sub-stepped sedimentation, two-stream diurnal SW/LW radiation, 4-layer implicit soil/surface model, K-profile PBL with implicit tridiagonal solver, scale-aware CAPE cumulus (`d01` only, off at 3 km), and surface diagnostics (`psfc, t2, u10, v10`).
-- **Boundaries & Nesting (`src/boundary.cpp`):** WRF v4 `wrfbdy_d01` linear tendency interpolation with hybrid/THM uncoupling and 5-cell Davies relaxation, plus cached one-way `3:1` nesting (`d01 → d02`).
-- **NetCDF I/O (`src/io_netcdf.cpp`):** Direct `libnetcdf` reader for `wrfinput_d01`, `wrfinput_d02`, and `wrfbdy_d01`; rotating `NC_64BIT_OFFSET` writer for `wrfout_d01`/`wrfout_d02`; OpenMP NaN/Inf safety checker.
-- **Verification (`tests/test_correctness.cpp`):** 5 standalone checks covering dry hydrostatic balance, 5th-order advection convergence/positivity/mass conservation, 3D warm-bubble symmetry, moist microphysics water/energy conservation, and boundary/nesting consistency (`10/10` pass across `float64` and `float32`).
+- **Physics (`src/physics.cpp`):** Fused OpenMP column-striped (`ColStrip` AVX2 SIMD) `v6` convective suite — 2-moment bulk mixed-phase microphysics (`qv/qc/qr/qi/qs/qg` + prognostic `nr/ni/ns/ng`, Morrison/Thompson ventilation evaporation, size-sorting sedimentation), 10-band RRTMGP-style SW/LW radiation (6 LW incl. 8–12 µm window, 4 SW w/ Rayleigh/O3/Delta-Eddington, UTC clock parsed from `start_time_str`), 4-layer Noah-MP-inspired soil/surface model with 3-pathway evapotranspiration (`VEGFRA, LAI, CANWAT, TMN`), MYNN-inspired K-profile PBL, scale-aware Grell-Freitas cumulus (`d01` only, off at `dx <= 3.5 km`), and surface diagnostics (`psfc, t2, u10, v10`).
+- **Boundaries & Nesting (`src/boundary.cpp`):** WRF v4 `wrfbdy_d01` linear tendency interpolation with hybrid/THM uncoupling and 5-cell Davies relaxation, plus cached one-way `3:1` nesting (`d01 → d02`, incl. `nr/ni/ns/ng`).
+- **NetCDF I/O (`src/io_netcdf.cpp`):** Direct `libnetcdf` reader for `wrfinput_d01`, `wrfinput_d02`, and `wrfbdy_d01` (incl. `VEGFRA, TMN, CANWAT, LAI, ALBEDO/ALBBCK`); rotating `NC_64BIT_OFFSET` writer for `wrfout_d01`/`wrfout_d02` (20 fields); OpenMP NaN/Inf safety checker.
+- **Verification (`tests/test_correctness.cpp`):** 9 standalone checks covering dry hydrostatic balance, 5th-order advection convergence/positivity/mass conservation, 3D warm-bubble symmetry, moist microphysics water/energy conservation, boundary/nesting consistency, 2-moment cold-pool evaporation & size sorting, multi-band radiation diurnal phase, Noah-MP ET vs bare-soil temperature cap, and Grell-Freitas scale-aware cumulus trigger/CIN/conservation (**`18/18` pass** across `float64` and `float32`).
 
 ---
 
@@ -120,11 +121,12 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 
 Prioritized improvements based on our 24-hour Oklahoma convective storm benchmark against Fortran WRF v4.8.1 and real observations ([NOAA MRMS + IEM `OK_ASOS`](benchmark/observations_ok_20260715.json): `64.8–80.0 mm` peak rain, `35.0 °C` max `T2`, `12.9 m/s` sustained / `16.0 m/s` gust):
 
-### 1. Physics Realism (Fix Stationary `430 mm` Core, `+5 °C` Warm Bias & `d01` Over-Rain)
-- [ ] **2-moment microphysics & cold-pool dynamics:** Port full Thompson or Morrison (tracking number concentrations alongside mass) for realistic drop-size spectra, sub-cloud rain evaporation, downdrafts, and propagating cold pools/gust fronts (fixes the stationary `430 mm` core vs WRF's propagating `83.8 mm`, and weaker peak updrafts/gusts).
-- [ ] **Land-surface evapotranspiration (Noah / Noah-MP):** Add vegetation canopy evapotranspiration, stomatal resistance, and soil-moisture partitioning to eliminate the daytime `+5 °C` warm bias (`41.1 °C` vs WRF `35.9 °C` on `d02`).
-- [ ] **Multi-band radiation (RRTMGP):** Replace the simplified broadband 2-stream scheme with open-source **RRTMGP** for accurate cloud-shading and water-vapor longwave cooling feedbacks.
-- [ ] **Scale-aware `d01` cumulus (Grell-Freitas):** Replace the simple CAPE trigger on the 9 km outer domain (`425 mm` vs WRF `8.15 mm`), or ingest higher-resolution (~9–13 km) regional/global boundary inputs directly.
+### 1. Physics Realism (`v6` Implemented & Verified — See [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md))
+- [x] **2-moment microphysics & cold-pool dynamics:** Prognostic `nr/ni/ns/ng` + Morrison/Thompson ventilated rain evaporation & size-sorting sedimentation (`d02` peak rain dropped `430.0 → 119.4 mm`, 3×3 avg **`69.8 mm`** vs MRMS 3 km `64.8 mm`, real **`-2.3` to `-4.8 °C`** cold pool, **`10.8 km`** propagation across 4 cells, peak `W` **`+14.8 m/s`**).
+- [x] **Land-surface evapotranspiration (Noah-MP-inspired):** Added `VEGFRA/LAI/CANWAT/TMN` 3-pathway ET (`E_dir, E_t, E_c`) and Zilitinkevich `z0h`. `d02` `21Z` median `T2` is **`33.8 °C`** (`p95 38.0 °C`), though bone-dry outlier cell `(15, 32)` (`SMOIS0=0.10`) still peaks at `45.0 °C` (`TSK 58.1 °C`) under clear-sky afternoon heating.
+- [x] **Multi-band radiation (RRTMGP-style) + 12h clock fix:** Replaced broadband 2-stream with 6-band LW (8–12 µm window) + 4-band SW (Rayleigh/O3/Delta-Eddington) and UTC clock parsed from `start_time_str` (`06Z SW=0.0 W/m²`, solar noon clear-sky max `939–953 W/m²`, `GLW mean 412.9 W/m²`).
+- [x] **Scale-aware `d01` cumulus (Grell-Freitas):** Mixed-layer entraining plume + downdraft + 4-condition trigger with `CIN` cap (`d01` 24h peak rain dropped **`425.3 → 17.13 mm`**, mean `19.48 → 0.79 mm`, `>1 mm 97.4% → 16.6%` vs WRF `8.15 mm / 0.58 mm / 22.3%`; hour-1 `d01` `RAINC` `15.07 → 0.00 mm`).
+- [ ] **Next tuning follow-up:** Address `d02` late/sparse convective initiation (`22:45Z`, `0.36% >1 mm` vs MRMS `24.9%`) and dry-soil outlier `T2` cap (`45.0 °C`).
 
 ### 2. GPU Port (Unlock `1 km` Grids & Fast Ensembles)
 - [ ] **CUDA / Kokkos backend:** Port the clean `Field3D<float>` kernels to GPUs (L4/A100) to support `1 km` convection-allowing resolution (~27× CPU cost) and multi-member ensembles in minutes.

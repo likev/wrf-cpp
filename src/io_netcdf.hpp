@@ -26,7 +26,8 @@ bool load_wrfbdy(
 bool check_state_finite(const DomainState& s, std::string& msg);
 
 /// WRF-compatible NetCDF history writer (`wrfout_d01_*.nc`, `wrfout_d02_*.nc`).
-/// Writes variables: T2, U10, V10, W, T, QVAPOR, QCLOUD, QRAIN, QICE, QSNOW, QGRAUP, RAINC, RAINNC, PSFC.
+/// Writes variables: T2, U10, V10, W, T, QVAPOR, QCLOUD, QRAIN, QICE, QSNOW, QGRAUP, RAINC, RAINNC, PSFC,
+/// SWDOWN, GLW, HFX, QFX, TSK, PBLH.
 class WrfOutWriter {
 public:
     WrfOutWriter() = default;
@@ -75,6 +76,12 @@ private:
     int var_rainc_ = -1;
     int var_rainnc_ = -1;
     int var_psfc_ = -1;
+    int var_swdown_ = -1;
+    int var_glw_ = -1;
+    int var_hfx_ = -1;
+    int var_qfx_ = -1;
+    int var_tsk_ = -1;
+    int var_pblh_ = -1;
 };
 
 }  // namespace wrf

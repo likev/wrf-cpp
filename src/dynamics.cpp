@@ -2846,6 +2846,11 @@ void rk3_dynamics_step(
             advect_moist(s.qi);
             advect_moist(s.qs);
             advect_moist(s.qg);
+            // 2-moment number concentrations (# / kg dry air) — exact same active-row skip path.
+            advect_moist(s.nr);
+            advect_moist(s.ni);
+            advect_moist(s.ns);
+            advect_moist(s.ng);
         }
     }
 

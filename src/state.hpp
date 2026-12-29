@@ -87,6 +87,10 @@ struct DomainState {
     Field3D<Real> qi;     ///< Cloud ice mixing ratio (kg/kg)
     Field3D<Real> qs;     ///< Snow mixing ratio (kg/kg)
     Field3D<Real> qg;     ///< Graupel mixing ratio (kg/kg)
+    Field3D<Real> nr;     ///< Rain number concentration (#/kg dry air)
+    Field3D<Real> ni;     ///< Cloud ice number concentration (#/kg dry air)
+    Field3D<Real> ns;     ///< Snow number concentration (#/kg dry air)
+    Field3D<Real> ng;     ///< Graupel number concentration (#/kg dry air)
 
     // Preallocated RK3 saved states (*_old)
     Field3D<Real> u_old;
@@ -101,6 +105,10 @@ struct DomainState {
     Field3D<Real> qi_old;
     Field3D<Real> qs_old;
     Field3D<Real> qg_old;
+    Field3D<Real> nr_old;
+    Field3D<Real> ni_old;
+    Field3D<Real> ns_old;
+    Field3D<Real> ng_old;
 
     // Preallocated tendencies (*_tend)
     Field3D<Real> u_tend;
@@ -115,6 +123,10 @@ struct DomainState {
     Field3D<Real> qi_tend;
     Field3D<Real> qs_tend;
     Field3D<Real> qg_tend;
+    Field3D<Real> nr_tend;
+    Field3D<Real> ni_tend;
+    Field3D<Real> ns_tend;
+    Field3D<Real> ng_tend;
 
     // Preallocated acoustic / scratch buffers (allocation-free time stepping)
     Field3D<Real> u_save;
@@ -154,6 +166,10 @@ struct DomainState {
     Field2D<Real> albedo;  ///< Surface albedo (0..1)
     Field2D<Real> emiss;   ///< Surface emissivity (0..1)
     Field2D<Real> z0;      ///< Roughness length (m)
+    Field2D<Real> vegfra;  ///< Vegetation fraction (0..100%)
+    Field2D<Real> tmn;     ///< Deep-soil temperature (K)
+    Field2D<Real> canwat;  ///< Canopy intercepted water (mm / kg m^-2)
+    Field2D<Real> lai;     ///< Leaf area index (m^2/m^2)
 
     Field3D<Real> lw_tend;      ///< Longwave radiative heating rate (K/s)
     Field3D<Real> sw_tend;      ///< Shortwave radiative heating rate (K/s)
@@ -226,6 +242,10 @@ struct DomainState {
           qi(nz, ny, nx),
           qs(nz, ny, nx),
           qg(nz, ny, nx),
+          nr(nz, ny, nx),
+          ni(nz, ny, nx),
+          ns(nz, ny, nx),
+          ng(nz, ny, nx),
           u_old(nz, ny, nx + 1),
           v_old(nz, ny + 1, nx),
           w_old(nz + 1, ny, nx),
@@ -238,6 +258,10 @@ struct DomainState {
           qi_old(nz, ny, nx),
           qs_old(nz, ny, nx),
           qg_old(nz, ny, nx),
+          nr_old(nz, ny, nx),
+          ni_old(nz, ny, nx),
+          ns_old(nz, ny, nx),
+          ng_old(nz, ny, nx),
           u_tend(nz, ny, nx + 1),
           v_tend(nz, ny + 1, nx),
           w_tend(nz + 1, ny, nx),
@@ -250,6 +274,10 @@ struct DomainState {
           qi_tend(nz, ny, nx),
           qs_tend(nz, ny, nx),
           qg_tend(nz, ny, nx),
+          nr_tend(nz, ny, nx),
+          ni_tend(nz, ny, nx),
+          ns_tend(nz, ny, nx),
+          ng_tend(nz, ny, nx),
           u_save(nz, ny, nx + 1),
           v_save(nz, ny + 1, nx),
           w_save(nz + 1, ny, nx),
@@ -284,6 +312,10 @@ struct DomainState {
           albedo(ny, nx),
           emiss(ny, nx),
           z0(ny, nx),
+          vegfra(ny, nx),
+          tmn(ny, nx),
+          canwat(ny, nx),
+          lai(ny, nx),
           lw_tend(nz, ny, nx),
           sw_tend(nz, ny, nx),
           pbl_t_tend(nz, ny, nx),
@@ -309,6 +341,10 @@ struct DomainState {
         albedo.fill(static_cast<Real>(0.20));
         emiss.fill(static_cast<Real>(0.95));
         z0.fill(static_cast<Real>(0.10));
+        vegfra.fill(static_cast<Real>(50.0));
+        tmn.fill(static_cast<Real>(292.0));
+        canwat.zero();
+        lai.fill(static_cast<Real>(2.0));
         dzs(0) = static_cast<Real>(0.1);
         dzs(1) = static_cast<Real>(0.3);
         dzs(2) = static_cast<Real>(0.6);
@@ -435,6 +471,10 @@ struct DomainState {
                 smois(3, j, i) = static_cast<Real>(0.34);
                 ust(j, i) = static_cast<Real>(0.25);
                 pblh(j, i) = static_cast<Real>(800.0);
+                vegfra(j, i) = static_cast<Real>(55.0);
+                tmn(j, i) = static_cast<Real>(ts_ref - 5.0);
+                canwat(j, i) = static_cast<Real>(0.0);
+                lai(j, i) = static_cast<Real>(2.0);
             }
         }
 
@@ -457,6 +497,18 @@ struct DomainState {
         qi.zero();
         qs.zero();
         qg.zero();
+        nr.zero();
+        ni.zero();
+        ns.zero();
+        ng.zero();
+        nr_old.zero();
+        ni_old.zero();
+        ns_old.zero();
+        ng_old.zero();
+        nr_tend.zero();
+        ni_tend.zero();
+        ns_tend.zero();
+        ng_tend.zero();
         rainc.zero();
         rainnc.zero();
         hfx.zero();

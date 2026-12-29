@@ -991,10 +991,494 @@ bool test_boundary_and_nesting() {
     return ok;
 }
 
+// Test 6: 2-moment microphysics cold-pool evaporation, conservation & size sorting.
+bool test_microphysics_2moment_coldpool() {
+    std::cout << "\n=== Test 6: 2-Moment Microphysics Cold-Pool Evaporation & Size Sorting ===\n";
+    DomainConfig cfg = wrf::make_d02_config();
+    cfg.nx = 6;
+    cfg.ny = 6;
+    cfg.nz = 44;
+    cfg.e_we = cfg.nx + 1;
+    cfg.e_sn = cfg.ny + 1;
+    cfg.e_vert = cfg.nz + 1;
+    cfg.dt = static_cast<Real>(12.0);
+
+    // --- Part A: Subsaturated rain shaft evaporation (T=298 K, RH=55%, qr=2.5 g/kg, nr=1e4 #/kg) ---
+    DomainState s(cfg);
+    s.init_synthetic_standard_atmosphere(false);
+    s.u.zero();
+    s.v.zero();
+    s.w.zero();
+    s.ww.zero();
+    s.qc.zero();
+    s.qr.zero();
+    s.qi.zero();
+    s.qs.zero();
+    s.qg.zero();
+    s.nr.zero();
+    s.ni.zero();
+    s.ns.zero();
+    s.ng.zero();
+    s.rainnc.zero();
+
+    const int cj = s.ny / 2;
+    const int ci = s.nx / 2;
+
+    for (int k = 0; k < s.nz; ++k) {
+        for (int j = 0; j < s.ny; ++j) {
+            for (int i = 0; i < s.nx; ++i) {
+                const double p_tot = static_cast<double>(s.pb(k, j, i)) + static_cast<double>(s.p(k, j, i));
+                const double exner = std::pow(p_tot / static_cast<double>(wrf::phys_const::p0),
+                                              static_cast<double>(wrf::phys_const::kappa));
+                const double zk = static_cast<double>(s.z(k, j, i));
+                if (zk <= 2500.0) {
+                    const double t_k = 298.0;
+                    const double es = tetens_es_pa(t_k);
+                    const double qvs = static_cast<double>(wrf::phys_const::ep_2) * es /
+                                       std::max(1.0, p_tot - es);
+                    s.t(k, j, i) = static_cast<Real>(t_k / exner - 300.0);
+                    s.temp(k, j, i) = static_cast<Real>(t_k);
+                    s.qv(k, j, i) = static_cast<Real>(0.55 * qvs);
+                    s.qr(k, j, i) = static_cast<Real>(2.5e-3);
+                    s.nr(k, j, i) = static_cast<Real>(1.0e4);
+                } else {
+                    const double t_k = (static_cast<double>(s.t(k, j, i)) + 300.0) * exner;
+                    const double es = tetens_es_pa(t_k);
+                    const double qvs = static_cast<double>(wrf::phys_const::ep_2) * es /
+                                       std::max(1.0, p_tot - es);
+                    s.qv(k, j, i) = static_cast<Real>(0.30 * qvs);
+                }
+            }
+        }
+    }
+    wrf::compute_pressure_and_density(s);
+
+    auto col_water = [&](const DomainState& st, int j, int i) -> double {
+        double wcol = static_cast<double>(st.rainnc(j, i));
+        const double mut_ji = static_cast<double>(st.mub(j, i)) + static_cast<double>(st.mu(j, i));
+        for (int k = 0; k < st.nz; ++k) {
+            const double dm_g = mut_ji * std::abs(static_cast<double>(st.dnw(k))) /
+                                static_cast<double>(wrf::phys_const::g);
+            wcol += dm_g * (static_cast<double>(st.qv(k, j, i)) +
+                            static_cast<double>(st.qc(k, j, i)) +
+                            static_cast<double>(st.qr(k, j, i)) +
+                            static_cast<double>(st.qi(k, j, i)) +
+                            static_cast<double>(st.qs(k, j, i)) +
+                            static_cast<double>(st.qg(k, j, i)));
+        }
+        return wcol;
+    };
+
+    auto level_temp_k = [&](const DomainState& st, int k, int j, int i) -> double {
+        const double p_tot = static_cast<double>(st.pb(k, j, i)) + static_cast<double>(st.p(k, j, i));
+        const double exner = std::pow(p_tot / static_cast<double>(wrf::phys_const::p0),
+                                      static_cast<double>(wrf::phys_const::kappa));
+        return (static_cast<double>(st.t(k, j, i)) + 300.0) * exner;
+    };
+
+    std::vector<double> t0_col(s.nz, 0.0);
+    for (int k = 0; k < s.nz; ++k) t0_col[k] = level_temp_k(s, k, cj, ci);
+    const double w0 = col_water(s, cj, ci);
+
+    for (int step = 0; step < 20; ++step) {
+        wrf::step_microphysics(s, cfg.dt);
+    }
+
+    std::string msg_a;
+    const bool finite_a = wrf::check_state_finite(s, msg_a);
+    const double w1 = col_water(s, cj, ci);
+    const double water_rel_err = std::abs(w1 - w0) / std::max(1.0e-12, w0);
+    const double dT_k0 = level_temp_k(s, 0, cj, ci) - t0_col[0];
+    double min_dT = 1.0e9;
+    for (int k = 0; k < s.nz; ++k) {
+        if (static_cast<double>(s.z(k, cj, ci)) <= 2500.0) {
+            min_dT = std::min(min_dT, level_temp_k(s, k, cj, ci) - t0_col[k]);
+        }
+    }
+    const double min_qr = min_val_3d(s.qr);
+    const double min_nr = min_val_3d(s.nr);
+
+    // --- Part B: Size sorting (mass-weighted rain centroid falls faster than number-weighted) ---
+    DomainState ss(cfg);
+    ss.init_synthetic_standard_atmosphere(false);
+    ss.u.zero();
+    ss.v.zero();
+    ss.w.zero();
+    ss.ww.zero();
+    ss.qc.zero();
+    ss.qr.zero();
+    ss.qi.zero();
+    ss.qs.zero();
+    ss.qg.zero();
+    ss.nr.zero();
+    ss.ni.zero();
+    ss.ns.zero();
+    ss.ng.zero();
+    ss.rainnc.zero();
+
+    for (int k = 0; k < ss.nz; ++k) {
+        for (int j = 0; j < ss.ny; ++j) {
+            for (int i = 0; i < ss.nx; ++i) {
+                const double p_tot = static_cast<double>(ss.pb(k, j, i)) + static_cast<double>(ss.p(k, j, i));
+                const double exner = std::pow(p_tot / static_cast<double>(wrf::phys_const::p0),
+                                              static_cast<double>(wrf::phys_const::kappa));
+                const double t_k = (static_cast<double>(ss.t(k, j, i)) + 300.0) * exner;
+                const double es = tetens_es_pa(t_k);
+                const double qvs = static_cast<double>(wrf::phys_const::ep_2) * es /
+                                   std::max(1.0, p_tot - es);
+                const double zk = static_cast<double>(ss.z(k, j, i));
+                ss.qv(k, j, i) = static_cast<Real>(qvs);  // Saturated -> minimize evaporation
+                if (zk >= 4000.0 && zk <= 5500.0) {
+                    ss.qr(k, j, i) = static_cast<Real>(2.0e-3);
+                    ss.nr(k, j, i) = static_cast<Real>(2.0e4);
+                }
+            }
+        }
+    }
+    wrf::compute_pressure_and_density(ss);
+
+    auto centroids = [&](const DomainState& st, double& z_q, double& z_n) {
+        double sq = 0.0, szq = 0.0, sn = 0.0, szn = 0.0;
+        const double mut_ji = static_cast<double>(st.mub(cj, ci)) + static_cast<double>(st.mu(cj, ci));
+        for (int k = 0; k < st.nz; ++k) {
+            const double dm_g = mut_ji * std::abs(static_cast<double>(st.dnw(k))) /
+                                static_cast<double>(wrf::phys_const::g);
+            const double zk = static_cast<double>(st.z(k, cj, ci));
+            const double qr_k = static_cast<double>(st.qr(k, cj, ci));
+            const double nr_k = static_cast<double>(st.nr(k, cj, ci));
+            sq += dm_g * qr_k;
+            szq += dm_g * qr_k * zk;
+            sn += dm_g * nr_k;
+            szn += dm_g * nr_k * zk;
+        }
+        z_q = (sq > 0.0) ? (szq / sq) : 0.0;
+        z_n = (sn > 0.0) ? (szn / sn) : 0.0;
+    };
+
+    double zq0 = 0.0, zn0 = 0.0;
+    centroids(ss, zq0, zn0);
+    for (int step = 0; step < 15; ++step) {
+        wrf::step_microphysics(ss, cfg.dt);
+    }
+    std::string msg_b;
+    const bool finite_b = wrf::check_state_finite(ss, msg_b);
+    double zq1 = 0.0, zn1 = 0.0;
+    centroids(ss, zq1, zn1);
+    const double drop_q = zq0 - zq1;
+    const double drop_n = zn0 - zn1;
+    const bool sorting_ok = (drop_q > 0.0) && (drop_n > 0.0) && (drop_q > drop_n);
+
+    std::cout << std::scientific << std::setprecision(4)
+              << "  finite (evap/ss) = " << finite_a << "/" << finite_b << "\n"
+              << "  dT(k=0) / min_dT = " << dT_k0 << " K / " << min_dT << " K (expect < -1.5 K)\n"
+              << "  min(qr) / min(nr)= " << min_qr << " / " << min_nr << " (tol >= 0)\n"
+              << "  water_rel_err    = " << water_rel_err << " (tol < " << kTolMicroWater << ")\n"
+              << "  rain drop (q/n)  = " << drop_q << " m / " << drop_n << " m (expect drop_q > drop_n > 0)\n";
+
+    const bool ok = finite_a && finite_b &&
+                    min_dT < -1.5 &&
+                    dT_k0 < -1.5 &&
+                    min_qr >= 0.0 &&
+                    min_nr >= 0.0 &&
+                    water_rel_err < kTolMicroWater &&
+                    sorting_ok &&
+                    min_val_3d(ss.qr) >= 0.0 &&
+                    min_val_3d(ss.nr) >= 0.0;
+    report_result("2-moment microphysics cold-pool evaporation & size sorting", ok);
+    return ok;
+}
+
+// Test 7: Multi-band radiation diurnal phase & atmospheric window.
+bool test_multiband_radiation_diurnal() {
+    std::cout << "\n=== Test 7: Multi-Band Radiation Diurnal Phase & Atmospheric Window ===\n";
+    DomainConfig cfg = wrf::make_d01_config();
+    cfg.nx = 4;
+    cfg.ny = 4;
+    cfg.nz = 44;
+    cfg.e_we = cfg.nx + 1;
+    cfg.e_sn = cfg.ny + 1;
+    cfg.e_vert = cfg.nz + 1;
+    cfg.cen_lat = static_cast<Real>(35.5);
+    cfg.cen_lon = static_cast<Real>(-97.5);
+
+    DomainState s(cfg);
+    s.init_synthetic_standard_atmosphere(false);
+    s.start_time_str = "2026-07-15_00:00:00";
+    s.xlat.fill(static_cast<Real>(35.5));
+    s.xlong.fill(static_cast<Real>(-97.5));
+    s.qc.zero();
+    s.qr.zero();
+    s.qi.zero();
+    s.qs.zero();
+    s.qg.zero();
+    s.albedo.fill(static_cast<Real>(0.20));
+    wrf::compute_pressure_and_density(s);
+
+    const int cj = s.ny / 2;
+    const int ci = s.nx / 2;
+    // Pass julian_day=172 intentionally so parsed DOY 196 from start_time_str is exercised if supported.
+    wrf::step_radiation(s, static_cast<Real>(540.0), 6.0 * 3600.0, 172);
+    const double sw_night = static_cast<double>(s.swdown(cj, ci));
+    const double glw_night = static_cast<double>(s.glw(cj, ci));
+    const double max_lw_tend_night = max_abs_3d(s.lw_tend);
+    const double max_sw_tend_night = max_abs_3d(s.sw_tend);
+    std::string msg_n;
+    const bool finite_n = wrf::check_state_finite(s, msg_n);
+
+    wrf::step_radiation(s, static_cast<Real>(540.0), 18.5 * 3600.0, 172);
+    const double sw_noon = static_cast<double>(s.swdown(cj, ci));
+    const double glw_noon = static_cast<double>(s.glw(cj, ci));
+    const double max_lw_tend_noon = max_abs_3d(s.lw_tend);
+    const double max_sw_tend_noon = max_abs_3d(s.sw_tend);
+    std::string msg_d;
+    const bool finite_d = wrf::check_state_finite(s, msg_d);
+
+    constexpr double kMaxRadTend = 5.0e-4;  // ~43 K/day generous physical bound
+    const bool night_ok = (sw_night == 0.0) &&
+                          (glw_night >= 250.0 && glw_night <= 430.0) &&
+                          (max_sw_tend_night == 0.0) &&
+                          (max_lw_tend_night <= kMaxRadTend);
+    const bool noon_ok = (sw_noon >= 820.0 && sw_noon <= 1020.0) &&
+                         (glw_noon >= 250.0 && glw_noon <= 450.0) &&
+                         (max_sw_tend_noon > 0.0 && max_sw_tend_noon <= kMaxRadTend) &&
+                         (max_lw_tend_noon <= kMaxRadTend);
+
+    std::cout << std::scientific << std::setprecision(4)
+              << "  finite (n/d)     = " << finite_n << "/" << finite_d << "\n"
+              << std::fixed << std::setprecision(2)
+              << "  06Z  SWDOWN/GLW  = " << sw_night << " / " << glw_night
+              << " W/m^2 (expect SW=0, GLW in [250,430])\n"
+              << "  18.5Z SWDOWN/GLW = " << sw_noon << " / " << glw_noon
+              << " W/m^2 (expect SW in [820,1020])\n"
+              << std::scientific << std::setprecision(3)
+              << "  max|lw_t| (n/d)  = " << max_lw_tend_night << " / " << max_lw_tend_noon << " K/s\n"
+              << "  max|sw_t| (n/d)  = " << max_sw_tend_night << " / " << max_sw_tend_noon << " K/s\n";
+
+    const bool ok = finite_n && finite_d && night_ok && noon_ok;
+    report_result("Multi-band radiation diurnal phase & atmospheric window", ok);
+    return ok;
+}
+
+// Test 8: Noah-MP evapotranspiration vs bare-soil temperature cap.
+bool test_noahmp_evapotranspiration() {
+    std::cout << "\n=== Test 8: Noah-MP Evapotranspiration vs Bare-Soil Temp Cap ===\n";
+    DomainConfig cfg = wrf::make_d01_config();
+    cfg.nx = 4;
+    cfg.ny = 4;
+    cfg.nz = 24;
+    cfg.e_we = cfg.nx + 1;
+    cfg.e_sn = cfg.ny + 1;
+    cfg.e_vert = cfg.nz + 1;
+    cfg.dt = static_cast<Real>(36.0);
+
+    auto make_lsm_state = [&](double vegfra_pct, double lai_val, double smois_val) {
+        DomainState st(cfg);
+        st.init_synthetic_standard_atmosphere(false);
+        st.xland.fill(static_cast<Real>(1.0));
+        st.ivgtyp.fill(10);
+        st.isltyp.fill(6);
+        st.swdown.fill(static_cast<Real>(920.0));
+        st.glw.fill(static_cast<Real>(380.0));
+        st.albedo.fill(static_cast<Real>(0.20));
+        st.emiss.fill(static_cast<Real>(0.95));
+        st.z0.fill(static_cast<Real>(0.10));
+        st.tsk.fill(static_cast<Real>(300.0));
+        st.tmn.fill(static_cast<Real>(292.0));
+        st.canwat.fill(static_cast<Real>(0.0));
+        st.vegfra.fill(static_cast<Real>(vegfra_pct));
+        st.lai.fill(static_cast<Real>(lai_val));
+        st.smois.fill(static_cast<Real>(smois_val));
+        for (int j = 0; j < st.ny; ++j) {
+            for (int i = 0; i < st.nx; ++i) {
+                st.tslb(0, j, i) = static_cast<Real>(299.0);
+                st.tslb(1, j, i) = static_cast<Real>(297.0);
+                st.tslb(2, j, i) = static_cast<Real>(295.0);
+                st.tslb(3, j, i) = static_cast<Real>(293.5);
+            }
+        }
+        st.u.fill(static_cast<Real>(4.0));
+        st.v.fill(static_cast<Real>(0.0));
+        st.w.zero();
+        st.qv.fill(static_cast<Real>(0.010));
+        wrf::compute_pressure_and_density(st);
+        return st;
+    };
+
+    DomainState s_veg = make_lsm_state(75.0, 3.0, 0.30);
+    DomainState s_bare = make_lsm_state(0.0, 0.0, 0.08);
+    const int cj = s_veg.ny / 2;
+    const int ci = s_veg.nx / 2;
+    const double tslb3_init = static_cast<double>(s_veg.tslb(3, cj, ci));
+
+    for (int step = 0; step < 60; ++step) {
+        wrf::step_surface_and_soil(s_veg, cfg.dt);
+        wrf::step_surface_and_soil(s_bare, cfg.dt);
+    }
+
+    std::string msg_v, msg_b;
+    const bool finite_v = wrf::check_state_finite(s_veg, msg_v);
+    const bool finite_b = wrf::check_state_finite(s_bare, msg_b);
+
+    const double lv = static_cast<double>(wrf::phys_const::Lv);
+    const double lh_veg = lv * static_cast<double>(s_veg.qfx(cj, ci));
+    const double lh_bare = lv * static_cast<double>(s_bare.qfx(cj, ci));
+    const double tsk_veg = static_cast<double>(s_veg.tsk(cj, ci));
+    const double tsk_bare = static_cast<double>(s_bare.tsk(cj, ci));
+    const double delta_tsk = tsk_veg - tsk_bare;
+    const double tslb3_veg = static_cast<double>(s_veg.tslb(3, cj, ci));
+    const double tslb3_bare = static_cast<double>(s_bare.tslb(3, cj, ci));
+    const double tmn_val = static_cast<double>(s_veg.tmn(cj, ci));
+
+    const bool soil_ok = (tslb3_veg > 250.0 && tslb3_veg < 340.0) &&
+                         (tslb3_bare > 250.0 && tslb3_bare < 340.0) &&
+                         (std::abs(tslb3_veg - tmn_val) <= std::abs(tslb3_init - tmn_val) + 0.5);
+
+    std::cout << std::fixed << std::setprecision(2)
+              << "  finite (v/b)     = " << finite_v << "/" << finite_b << "\n"
+              << "  Lv*QFX (veg/bare)= " << lh_veg << " / " << lh_bare
+              << " W/m^2 (expect veg > 150)\n"
+              << "  TSK (veg/bare)   = " << tsk_veg << " / " << tsk_bare
+              << " K (delta = " << delta_tsk << " K, expect < -2.0)\n"
+              << "  TSLB3 (v/b/tmn)  = " << tslb3_veg << " / " << tslb3_bare
+              << " / " << tmn_val << " K (init " << tslb3_init << " K)\n";
+
+    const bool ok = finite_v && finite_b &&
+                    lh_veg > 150.0 &&
+                    delta_tsk < -2.0 &&
+                    soil_ok;
+    report_result("Noah-MP evapotranspiration vs bare-soil temperature cap", ok);
+    return ok;
+}
+
+// Test 9: Grell-Freitas scale-aware cumulus trigger, CIN cap & conservation.
+bool test_grell_freitas_cumulus() {
+    std::cout << "\n=== Test 9: Grell-Freitas Scale-Aware Cumulus Trigger, CIN Cap & Conservation ===\n";
+
+    auto build_cu_state = [&](double dx_m, int cu_id, double cap_k, double w_low) {
+        DomainConfig cfg = (dx_m <= 3500.0) ? wrf::make_d02_config() : wrf::make_d01_config();
+        cfg.nx = 6;
+        cfg.ny = 6;
+        cfg.nz = 44;
+        cfg.e_we = cfg.nx + 1;
+        cfg.e_sn = cfg.ny + 1;
+        cfg.e_vert = cfg.nz + 1;
+        cfg.dx = static_cast<Real>(dx_m);
+        cfg.dy = static_cast<Real>(dx_m);
+        cfg.dt = static_cast<Real>(36.0);
+        cfg.cu_physics = cu_id;
+
+        DomainState st(cfg);
+        st.init_synthetic_standard_atmosphere(false);
+        st.u.fill(static_cast<Real>(2.0));
+        st.v.zero();
+        st.w.zero();
+        st.qc.zero();
+        st.qr.zero();
+        st.qi.zero();
+        st.qs.zero();
+        st.qg.zero();
+        st.rainc.zero();
+        st.pblh.fill(static_cast<Real>(900.0));
+
+        for (int k = 0; k < st.nz; ++k) {
+            for (int j = 0; j < st.ny; ++j) {
+                for (int i = 0; i < st.nx; ++i) {
+                    const double zk = static_cast<double>(st.z(k, j, i));
+                    double theta = 306.0;
+                    double qv_val = 0.0175;
+                    if (zk <= 600.0) {
+                        theta = 306.0;
+                        qv_val = 0.0175;
+                    } else if (zk <= 12000.0) {
+                        theta = 306.0 + 3.2 * (zk - 600.0) / 1000.0;
+                        qv_val = 0.013 * std::exp(-(zk - 600.0) / 3000.0);
+                    } else {
+                        theta = 306.0 + 3.2 * 11.4 + 15.0 * (zk - 12000.0) / 1000.0;
+                        qv_val = 1.0e-5;
+                    }
+                    if (cap_k > 0.0) {
+                        const double dz_cap = (zk - 1300.0) / 400.0;
+                        theta += cap_k * std::exp(-0.5 * dz_cap * dz_cap);
+                    }
+                    st.t(k, j, i) = static_cast<Real>(theta - 300.0);
+                    st.qv(k, j, i) = static_cast<Real>(qv_val);
+                    if (k > 0 && zk <= 2000.0) {
+                        st.w(k, j, i) = static_cast<Real>(w_low);
+                    }
+                }
+            }
+        }
+        wrf::compute_pressure_and_density(st);
+        return st;
+    };
+
+    const Real dt = static_cast<Real>(36.0);
+    // Case A: dx = 3 km (scale-aware GF must suppress cumulus to zero)
+    DomainState s_3km = build_cu_state(3000.0, 3, 0.0, 0.10);
+    wrf::step_cumulus(s_3km, dt);
+    const int cj = s_3km.ny / 2;
+    const int ci = s_3km.nx / 2;
+    const double rain_3km = static_cast<double>(s_3km.rainc(cj, ci));
+
+    // Case B: dx = 9 km with strong +10 K elevated cap (|CIN| >> 100 J/kg)
+    DomainState s_cap = build_cu_state(9000.0, 3, 10.0, 0.10);
+    wrf::step_cumulus(s_cap, dt);
+    const double rain_cap = static_cast<double>(s_cap.rainc(cj, ci));
+
+    // Case C: dx = 9 km uncapped convective sounding (CAPE > 1000, CIN ~ 0, w = 0.10 m/s)
+    DomainState s_uncap = build_cu_state(9000.0, 3, 0.0, 0.10);
+    wrf::step_cumulus(s_uncap, dt);
+    std::string msg_c;
+    const bool finite_c = wrf::check_state_finite(s_uncap, msg_c);
+    const double rain_uncap = static_cast<double>(s_uncap.rainc(cj, ci));
+
+    // Check exact column water conservation: sum_k dm_g * (cu_qv_tend + cu_qc_tend) * dt + rain_step == 0
+    double d_col_water = rain_uncap;
+    double d_col_scale = std::max(1.0e-12, std::abs(rain_uncap));
+    double d_enthalpy = 0.0;
+    double d_enthalpy_scale = 1.0;
+    const double mut_ji = static_cast<double>(s_uncap.mub(cj, ci)) + static_cast<double>(s_uncap.mu(cj, ci));
+    for (int k = 0; k < s_uncap.nz; ++k) {
+        const double dm_g = mut_ji * std::abs(static_cast<double>(s_uncap.dnw(k))) /
+                            static_cast<double>(wrf::phys_const::g);
+        const double p_tot = static_cast<double>(s_uncap.pb(k, cj, ci)) +
+                             static_cast<double>(s_uncap.p(k, cj, ci));
+        const double exner = std::pow(p_tot / static_cast<double>(wrf::phys_const::p0),
+                                      static_cast<double>(wrf::phys_const::kappa));
+        const double dqv = static_cast<double>(s_uncap.cu_qv_tend(k, cj, ci)) * static_cast<double>(dt);
+        const double dqc = static_cast<double>(s_uncap.cu_qc_tend(k, cj, ci)) * static_cast<double>(dt);
+        const double dT = static_cast<double>(s_uncap.cu_t_tend(k, cj, ci)) * exner * static_cast<double>(dt);
+        d_col_water += dm_g * (dqv + dqc);
+        d_col_scale = std::max(d_col_scale, dm_g * (std::abs(dqv) + std::abs(dqc)));
+        d_enthalpy += dm_g * (static_cast<double>(wrf::phys_const::Cp) * dT +
+                              static_cast<double>(wrf::phys_const::Lv) * dqv);
+        d_enthalpy_scale = std::max(d_enthalpy_scale,
+                                    dm_g * (static_cast<double>(wrf::phys_const::Cp) * std::abs(dT) +
+                                            static_cast<double>(wrf::phys_const::Lv) * std::abs(dqv)));
+    }
+    const double water_rel_err = std::abs(d_col_water) / d_col_scale;
+    const double enth_rel_err = std::abs(d_enthalpy) / d_enthalpy_scale;
+
+    std::cout << std::scientific << std::setprecision(4)
+              << "  finite (uncap)   = " << (finite_c ? "true" : msg_c) << "\n"
+              << "  rainc (3km/cap)  = " << rain_3km << " / " << rain_cap << " mm (expect 0 / 0)\n"
+              << "  rainc (9km uncap)= " << rain_uncap << " mm/step (expect in (0, 5))\n"
+              << "  water_rel_err    = " << water_rel_err << " (tol < " << kTolMicroWater << ")\n"
+              << "  enthalpy_rel_err = " << enth_rel_err << "\n";
+
+    const bool ok = finite_c &&
+                    rain_3km == 0.0 &&
+                    rain_cap == 0.0 &&
+                    rain_uncap > 0.0 && rain_uncap < 5.0 &&
+                    water_rel_err < kTolMicroWater;
+    report_result("Grell-Freitas scale-aware cumulus trigger, CIN cap & conservation", ok);
+    return ok;
+}
+
 }  // namespace
 
 int main() {
-    std::cout << "WRF-C++20 Phase 1 Correctness Suite (precision="
+    std::cout << "WRF-C++20 v6 Correctness Suite (precision="
               << (kUseFloat32 ? "float32" : "float64") << ")\n";
 
     int failures = 0;
@@ -1003,7 +1487,11 @@ int main() {
     if (!test_rising_thermal_bubble()) ++failures;
     if (!test_microphysics_conservation()) ++failures;
     if (!test_boundary_and_nesting()) ++failures;
+    if (!test_microphysics_2moment_coldpool()) ++failures;
+    if (!test_multiband_radiation_diurnal()) ++failures;
+    if (!test_noahmp_evapotranspiration()) ++failures;
+    if (!test_grell_freitas_cumulus()) ++failures;
 
-    std::cout << "\nSummary: " << (5 - failures) << "/5 tests PASSED.\n";
+    std::cout << "\nSummary: " << (9 - failures) << "/9 tests PASSED.\n";
     return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
