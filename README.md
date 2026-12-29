@@ -2,7 +2,7 @@
 
 A standalone **C++20 + OpenMP** rewrite of the **WRF-ARW** non-hydrostatic convective weather model focused on **300 × 300 km local convective rainstorm forecasting** (nested `9 km → 3 km`). It reads real WRF preprocessing files (`wrfinput_d01`, `wrfinput_d02`, `wrfbdy_d01`) directly and writes classic NetCDF-3 (`NC_64BIT_OFFSET`) `wrfout` files.
 
-On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` runs a full **24-hour real-data nested forecast** in **`25.22 min` (`57.09×` real-time) with `v6` Physics Realism** (**`2.81×` faster** than Fortran WRF v4.8.1's `70.84 min`, **`16.4×` less RAM**) — and `18.57 min` (`77.53×` real-time, `3.81×` faster, `19.7×` less RAM) with streamlined `v5b_lto` physics — compiling **`57×–67×` faster (`17–20 s` vs `19m 27s`)**.
+On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` runs a full **24-hour real-data nested forecast** in **`24.68 min` (`58.35×` real-time) with `v6.3` (`exp04` default physics)** (**`2.87×` faster** than Fortran WRF v4.8.1's `70.84 min`, **`16.3×` less RAM**) — matching WRF & MRMS on peak rain (`86.1` vs `83.8 / 80.0 mm`), updraft (`+18.55` vs `+19.30 m/s`), `21Z p95 T2` (`35.8` vs `35.9 / 35.0 °C`), and `d01 >1 mm` (`22.8%` vs `22.3%`)! With streamlined `v5b_lto` physics it runs in `18.57 min` (`77.53×` real-time, `3.81×` faster, `19.7×` less RAM). Compiles **`57×–67×` faster (`17–20 s` vs `19m 27s`)**.
 
 ---
 
@@ -10,19 +10,21 @@ On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` runs a f
 
 Tested on the exact same Oklahoma convective case (`2026-07-15_00:00:00` → `2026-07-16_00:00:00`; `d01` 9 km: `99×99×44`, `dt=36 s`; `d02` 3 km: `102×102×44`, `dt=12 s`; `history_interval=60, 15 min`; zero NaN/Inf/CFL errors):
 
-| Metric | Fortran WRF v4.8.1 (`-np 8`) | `wrf_cpp` `v5b_lto` (EPYC, 8t) | **`wrf_cpp` `v6` (EPYC, 8t)** | `v6` vs WRF *(same CPU)* |
+| Metric | Fortran WRF v4.8.1 (`-np 8`) | `wrf_cpp` `v5b_lto` (EPYC, 8t) | **`wrf_cpp` `v6.3` `exp04` (default, 8t)** | `exp04` vs WRF *(same CPU)* |
 | :--- | ---: | ---: | ---: | :--- |
 | **CPU (4c/8t, 50 GiB)** | AMD EPYC 7B12 | AMD EPYC 7B12 | **AMD EPYC 7B12** | **same CPU class** |
-| **Compile time** | `19m 26.76s` | `17.48 s` *(with LTO)* | **`20.46 s`** *(with LTO)* | **`57.0×` faster** |
-| **Executable size** | `57.09 MB` | `0.64 MB` | **`0.67 MB`** | **`85.0×` smaller** |
-| **24h Wall time** | `4,250.66 s` (`70.84 min`) | `1,114.46 s` (`18.57 min`) | **`1,513.38 s` (`25.22 min`)** | **`2.81×` faster** *(1h: `3.10×`)* |
-| **Real-time speedup** | `20.33×` | `77.53×` | **`57.09×`** *(sim `57.11×`)* | **`2.81×`** |
-| **Throughput (`Mcell-steps/s`)** | `1.0189 M` | `3.8862 M` | **`2.8618 M`** *(sim `2.863 M`)* | **`2.81×`** |
-| **Peak RSS memory** | `6,150.3 MiB` | `312.9 MiB` | **`376.1 MiB`** | **`16.4×` less RAM** |
+| **Compile time** | `19m 26.76s` | `17.48 s` *(with LTO)* | **`~18.6–20.5 s`** *(with LTO)* | **`~57–63×` faster** |
+| **Executable size** | `57.09 MB` | `0.64 MB` | **`0.68 MB`** | **`84.5×` smaller** |
+| **24h Wall time** | `4,250.66 s` (`70.84 min`) | `1,114.46 s` (`18.57 min`) | **`1,480.68 s` (`24.68 min`)** | **`2.87×` faster** |
+| **Real-time speedup** | `20.33×` | `77.53×` | **`58.35×`** | **`2.87×`** |
+| **Throughput (`Mcell-steps/s`)** | `1.0189 M` | `3.8862 M` | **`2.9250 M`** | **`2.87×`** |
+| **Peak RSS memory** | `6,150.3 MiB` | `312.9 MiB` | **`376.2 MiB`** | **`16.3×` less RAM** |
 | **24h NetCDF output** | `6.74 GiB` | `1.68 GiB` (`14` fields) | **`1.71 GiB`** (`20` fields) | **`3.9×` smaller** |
-| **`d01` / `d02` 24h peak rain** | `8.15 / 83.8 mm` *(MRMS 3 km: `64.8 mm`)* | `425.3 / 430.0 mm` | **`17.1 / 119.4 mm`** *(3×3 avg **`69.8 mm`**)* | cold pools + propagation |
+| **`d02` 24h peak rain / `W` max** | `83.8 mm` / `+19.3 m/s` *(MRMS: `80.0`)* | `430.0 mm` / `+11.4 m/s` | **`86.1 mm` / `+18.55 m/s`** | **`-3.56 °C` cold pool** |
+| **`d02` `T2` min / `21Z p95`** | `17.2 / 35.9 °C` *(ASOS: `19.4 / 35.0`)* | `19.3 / 41.1 °C max` | **`19.1 / 35.8 °C`** *(max `39.3 °C`)* | matches Obs/WRF |
+| **`d01` `>1 mm` / peak 1h** | `22.3%` / `3.45 mm` | `97.4%` / `36.23 mm` | **`22.8%` / `3.32 mm`** | matches WRF |
 
-> **Scope note:** `v6` implements a self-contained C++20 2-moment bulk microphysics (with prognostic `nr/ni/ns/ng` and cold-pool evaporation), Noah-MP-inspired 3-pathway evapotranspiration, 10-band RRTMGP-style radiation, and scale-aware Grell-Freitas cumulus (`d01` only), writing 20 history variables (`14` core + `SWDOWN, GLW, HFX, QFX, TSK, PBLH` + `Times`). Builds preserve strict IEEE NaN/Inf semantics (no `-ffast-math`). See the full 4-way Real Obs vs WRF vs `v5b_lto` vs `v6` analysis and `v0 → v6` progression in [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md).
+> **Scope note:** `v6.3` (`exp04` defaults) implements a self-contained C++20 2-moment bulk microphysics (prognostic `nr/ni/ns/ng`, cold-pool evaporation), Noah-MP-inspired 3-pathway evapotranspiration, 10-band RRTMGP-style radiation, and scale-aware Grell-Freitas cumulus (`d01` only), writing 20 numeric history fields (`14` core + `SWDOWN, GLW, HFX, QFX, TSK, PBLH` + `Times`). Builds preserve strict IEEE NaN/Inf semantics (no `-ffast-math`). See the full `v0 → v6.3` 11-way sweep analysis in [benchmark/cpp-benchmark-report.md](benchmark/cpp-benchmark-report.md) and configuration reference in [benchmark/model-config.md](benchmark/model-config.md).
 
 ---
 
@@ -126,7 +128,7 @@ Prioritized improvements based on our 24-hour Oklahoma convective storm benchmar
 - [x] **Land-surface evapotranspiration (Noah-MP-inspired):** Added `VEGFRA/LAI/CANWAT/TMN` 3-pathway ET (`E_dir, E_t, E_c`) and Zilitinkevich `z0h`. `d02` `21Z` median `T2` is **`33.8 °C`** (`p95 38.0 °C`), though bone-dry outlier cell `(15, 32)` (`SMOIS0=0.10`) still peaks at `45.0 °C` (`TSK 58.1 °C`) under clear-sky afternoon heating.
 - [x] **Multi-band radiation (RRTMGP-style) + 12h clock fix:** Replaced broadband 2-stream with 6-band LW (8–12 µm window) + 4-band SW (Rayleigh/O3/Delta-Eddington) and UTC clock parsed from `start_time_str` (`06Z SW=0.0 W/m²`, solar noon clear-sky max `939–953 W/m²`, `GLW mean 412.9 W/m²`).
 - [x] **Scale-aware `d01` cumulus (Grell-Freitas):** Mixed-layer entraining plume + downdraft + 4-condition trigger with `CIN` cap (`d01` 24h peak rain dropped **`425.3 → 17.13 mm`**, mean `19.48 → 0.79 mm`, `>1 mm 97.4% → 16.6%` vs WRF `8.15 mm / 0.58 mm / 22.3%`; hour-1 `d01` `RAINC` `15.07 → 0.00 mm`).
-- [ ] **Next tuning follow-up (`v6.1` → `v6.2` measured):** Removing `v6.1`'s artificial YSU cap warming and premature `qc > 5e-4` drain in **`v6.2`** (`25.06 min`, **`2.83×` vs WRF**, `16.4×` less RAM) restored propagating cold-pool storms on `d02` (`0.24 → 25.6 mm`, `+6.65 m/s` updraft, `-2.8 °C` cold pool, `4.2 km` prop., intensifying at `00Z`) while keeping **`21Z` `p95 T2` at `36.0 °C`** (WRF `35.9 °C` / ASOS `35.0 °C`), `TSK max` at `44.0 °C` (`-15.8 °C` vs `v6`), and **`d01` closely matching WRF** (`18.4 mm` peak, `20.4% >1 mm` vs WRF `22.3%`, `3.31 mm/hr` vs `3.45 mm/hr`). Closing the late cold-start onset (`23:15Z`, `0.35% >1 mm` vs MRMS `24.9%`) points to data assimilation, higher-frequency LBCs, and earlier spin-up below.
+- [x] **11-way `v6.3` physics sweep & `exp04` defaults promoted:** Ranked `#1 exp04` (`storm_score = 0.066`, `bal. = 0.295`; `#2 exp11` `0.081 / 0.307`) promoted to `src/config.hpp` & `src/main.cpp` (`18/18` `ctest` PASS): `d02` peak **`86.1 mm`**, **`W +18.55 m/s`**, **`-3.56 °C` cold pool**, `21Z p95 T2` **`35.8 °C`**, `d01 >1 mm` **`22.8%`**, `24.68 min` (**`2.87×` vs WRF**). Remaining cold-start onset lag (`23:00Z`, `0.21% >1 mm` vs MRMS `24.9%`) points directly to data assimilation, higher-frequency LBCs, and earlier spin-up below.
 
 ### 2. GPU Port (Unlock `1 km` Grids & Fast Ensembles)
 - [ ] **CUDA / Kokkos backend:** Port the clean `Field3D<float>` kernels to GPUs (L4/A100) to support `1 km` convection-allowing resolution (~27× CPU cost) and multi-member ensembles in minutes.

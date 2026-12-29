@@ -159,6 +159,20 @@ void print_usage(const char* prog) {
         "  --history-d01 <min>    Override d01 history_interval in minutes (default: 60)\n"
         "  --history-d02 <min>    Override d02 history_interval in minutes (default: 15)\n"
         "  --no-io                Disable NetCDF wrfout writing\n"
+        "  --pbl-cloud-cap <0|1>  Cap PBL diffusion inside clouds (default: 0)\n"
+        "  --pblh-max <val>       Maximum PBL height in m (default: 4500)\n"
+        "  --km-max <val>         Maximum PBL momentum diffusivity (default: 200)\n"
+        "  --kh-max <val>         Maximum PBL heat/moisture diffusivity (default: 450)\n"
+        "  --kbg-free <val>       Background free-troposphere diffusivity (default: 0.5)\n"
+        "  --fm-max <val>         Max unstable momentum stability factor (default: 1.2)\n"
+        "  --z0-scale <val>       Surface roughness z0 scale factor (default: 0.5)\n"
+        "  --smcdry <val>         Air-dry soil moisture threshold (default: 0.02)\n"
+        "  --rcmin-scale <val>    Stomatal rcmin scale factor (default: 0.8)\n"
+        "  --phiu-scale <val>     2-m unstable phi_u scale factor (default: 0.65)\n"
+        "  --evap-scale <val>     Rain evaporation scale factor (default: 1.0)\n"
+        "  --mp-nc <val>          Cloud droplet number conc m^-3 (default: 1.0e8)\n"
+        "  --cu-d02-scale <val>   d02 cumulus scale factor (default: 0.0)\n"
+        "  --cs-d02 <val>         d02 Smagorinsky constant c_s (default: 0.12)\n"
         "  --help                 Show this help message\n",
         prog);
 }
@@ -201,6 +215,68 @@ bool parse_args(int argc, char** argv, wrf::RunConfig& cfg) {
             cfg.d02.history_interval_min = static_cast<wrf::Real>(std::atof(v));
         } else if (arg == "--no-io") {
             cfg.no_io = true;
+        } else if (arg == "--pbl-cloud-cap") {
+            const char* v = need_val("--pbl-cloud-cap");
+            if (!v) return false;
+            const int flag = std::atoi(v);
+            if (flag != 0 && flag != 1) {
+                std::fprintf(stderr, "Error: --pbl-cloud-cap must be 0 or 1\n");
+                return false;
+            }
+            cfg.d01.tuning.pbl_cloud_cap = (flag != 0);
+            cfg.d02.tuning.pbl_cloud_cap = (flag != 0);
+        } else if (arg == "--pblh-max") {
+            const char* v = need_val("--pblh-max");
+            if (!v) return false;
+            cfg.d01.tuning.pblh_max = cfg.d02.tuning.pblh_max = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--km-max") {
+            const char* v = need_val("--km-max");
+            if (!v) return false;
+            cfg.d01.tuning.km_max = cfg.d02.tuning.km_max = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--kh-max") {
+            const char* v = need_val("--kh-max");
+            if (!v) return false;
+            cfg.d01.tuning.kh_max = cfg.d02.tuning.kh_max = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--kbg-free") {
+            const char* v = need_val("--kbg-free");
+            if (!v) return false;
+            cfg.d01.tuning.kbg_free = cfg.d02.tuning.kbg_free = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--fm-max") {
+            const char* v = need_val("--fm-max");
+            if (!v) return false;
+            cfg.d01.tuning.fm_max = cfg.d02.tuning.fm_max = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--z0-scale") {
+            const char* v = need_val("--z0-scale");
+            if (!v) return false;
+            cfg.d01.tuning.z0_scale = cfg.d02.tuning.z0_scale = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--smcdry") {
+            const char* v = need_val("--smcdry");
+            if (!v) return false;
+            cfg.d01.tuning.smcdry = cfg.d02.tuning.smcdry = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--rcmin-scale") {
+            const char* v = need_val("--rcmin-scale");
+            if (!v) return false;
+            cfg.d01.tuning.rcmin_scale = cfg.d02.tuning.rcmin_scale = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--phiu-scale") {
+            const char* v = need_val("--phiu-scale");
+            if (!v) return false;
+            cfg.d01.tuning.phiu_scale = cfg.d02.tuning.phiu_scale = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--evap-scale") {
+            const char* v = need_val("--evap-scale");
+            if (!v) return false;
+            cfg.d01.tuning.evap_scale = cfg.d02.tuning.evap_scale = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--mp-nc") {
+            const char* v = need_val("--mp-nc");
+            if (!v) return false;
+            cfg.d01.tuning.mp_nc = cfg.d02.tuning.mp_nc = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--cu-d02-scale") {
+            const char* v = need_val("--cu-d02-scale");
+            if (!v) return false;
+            cfg.d02.tuning.cu_d02_scale = static_cast<wrf::Real>(std::atof(v));
+        } else if (arg == "--cs-d02") {
+            const char* v = need_val("--cs-d02");
+            if (!v) return false;
+            cfg.d02.c_s = static_cast<wrf::Real>(std::atof(v));
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             std::exit(0);
@@ -256,6 +332,41 @@ int main(int argc, char** argv) {
                 static_cast<double>(d02_cfg.dx), static_cast<double>(d02_cfg.dt),
                 d02_cfg.cu_physics, static_cast<double>(d02_cfg.history_interval_min),
                 d02_cfg.parent_grid_ratio);
+
+    {
+        const wrf::PhysicsTuning def{};
+        const wrf::PhysicsTuning& t = d01_cfg.tuning;
+        std::string overrides;
+        auto add_num = [&](const char* name, double val, double dval, const char* fmt) {
+            if (std::abs(val - dval) > 1e-12 * std::max(1.0, std::abs(dval))) {
+                char b[64];
+                std::snprintf(b, sizeof(b), fmt, name, val);
+                if (!overrides.empty()) overrides += ", ";
+                overrides += b;
+            }
+        };
+        if (t.pbl_cloud_cap != def.pbl_cloud_cap) {
+            overrides += t.pbl_cloud_cap ? "pbl_cloud_cap=1" : "pbl_cloud_cap=0";
+        }
+        add_num("pblh_max", static_cast<double>(t.pblh_max), static_cast<double>(def.pblh_max), "%s=%.1f");
+        add_num("km_max", static_cast<double>(t.km_max), static_cast<double>(def.km_max), "%s=%.2f");
+        add_num("kh_max", static_cast<double>(t.kh_max), static_cast<double>(def.kh_max), "%s=%.2f");
+        add_num("kbg_free", static_cast<double>(t.kbg_free), static_cast<double>(def.kbg_free), "%s=%.3f");
+        add_num("fm_max", static_cast<double>(t.fm_max), static_cast<double>(def.fm_max), "%s=%.3f");
+        add_num("z0_scale", static_cast<double>(t.z0_scale), static_cast<double>(def.z0_scale), "%s=%.3f");
+        add_num("smcdry", static_cast<double>(t.smcdry), static_cast<double>(def.smcdry), "%s=%.4f");
+        add_num("rcmin_scale", static_cast<double>(t.rcmin_scale), static_cast<double>(def.rcmin_scale), "%s=%.3f");
+        add_num("phiu_scale", static_cast<double>(t.phiu_scale), static_cast<double>(def.phiu_scale), "%s=%.3f");
+        add_num("evap_scale", static_cast<double>(t.evap_scale), static_cast<double>(def.evap_scale), "%s=%.3f");
+        add_num("mp_nc", static_cast<double>(t.mp_nc), static_cast<double>(def.mp_nc), "%s=%.3e");
+        add_num("cu_d02_scale", static_cast<double>(d02_cfg.tuning.cu_d02_scale),
+                static_cast<double>(def.cu_d02_scale), "%s=%.3f");
+        add_num("cs_d02", static_cast<double>(d02_cfg.c_s),
+                static_cast<double>(wrf::make_d02_config().c_s), "%s=%.4f");
+        if (!overrides.empty()) {
+            std::printf("  tuning: %s\n", overrides.c_str());
+        }
+    }
 
     wrf::DomainState s1(d01_cfg);
     wrf::DomainState s2(d02_cfg);

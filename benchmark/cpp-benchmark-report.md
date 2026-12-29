@@ -219,6 +219,38 @@ Surgical data-driven fix retaining `v6.1` Fix A verbatim while (1) removing YSU 
 
 **`v6.2` artifacts:** `telemetry_cpp_v6p2_epyc_{build,1h,24h}.csv`, `stage_cpp_v6p2_epyc_{build,1h,24h}.json`, `epyc_v6p2_24h_summary.json`; summaries under `v6p2_lto_epyc_{build,1h,24h}` in `metrics_cpp.json`.
 
+## `v6.3` 11-Way Parallel Parameter Sweep (`AMD EPYC 7B12`, `epyc-v6-1` + `epyc-t2`)
+
+Executed as **5 waves × 2 parallel `AMD EPYC 7B12` High-RAM CPU Colab VMs** (`epyc-v6-1` + `epyc-t2`; Colab enforced `hard_cap=2` concurrent sessions), plus follow-up **`exp11`** (`exp04 + mp_nc=2.5e8 + evap_scale=1.4`). Zero recompiles across all 11 experiments (`18/18 ctest` PASS, `0` code warnings, CLI tuning flags verified). **All 11/11 runs finished cleanly: `rc=0`, `0` NaN/Inf, `0` warnings/errors/CFL, `0` cells `WSPD10 > 20 m/s` across `25 d01 + 97 d02` frames.** **`#1 exp04` has been promoted to the code defaults** in `src/config.hpp` & `src/main.cpp` (`18/18 ctest` PASS on `epyc-v6-1`, clean default startup banner).
+
+Ranked by composite `storm_score` (lower = closer to **Real Obs MRMS/ASOS + Fortran WRF `v4.8.1`**; full formula & raw JSON in [sweep_v6p3_summary.json](sweep_v6p3_summary.json)):
+
+| Rank | Exp (VM) | Key Flags *(vs `v6.2` baseline)* | Score (`bal.`) | Wall (`vs WRF`) | `d02` pk / `3×3` / mean | `d02 >1%` / onset | `d02 W` max / CP / prop. | `d02 T2` (`21Z p95`) / `TSK` | `d01 >1%` / `1h` |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **1** | **`exp04`** (`v6-1`, **promoted default**) | `pblh=4500 km=200 kh=450 cs=0.12 fm=1.2 z0=0.5 smcdry=0.02 rcmin=0.8` | **`0.066`** (**`0.295`**) | `1,481 s` (`2.87×`) | **`86.1`** / `35.5` / `0.038` | `0.21%` / `23:00Z` | **`+18.55`** / `-2.9/-3.6°C` / **`3.0 km`** | **`19.1–39.3`** (**`35.81`**) / `42.5` | **`22.8%`** / `3.32` |
+| **2** | **`exp11`** (`t2`) | `exp04` + `nc=2.5e8 evap=1.4` | `0.081` (`0.307`) | `1,466 s` (`2.90×`) | `89.6` / **`40.1`** / `0.042` | `0.22%` / `23:00Z` | `+18.28` / **`-2.9/-3.9°C`** / **`3.0 km`** | **`19.1–39.3`** (`35.80`) / `42.5` | **`22.8%`** / `3.18` |
+| **3** | **`exp08`** (`v6-1`) | `exp04` + `km=150 kbg=0.1 rcmin=0.75 phiu=1.0` | `0.145` (`0.355`) | **`1,463 s`** (`2.91×`) | `107.2` / `36.6` / `0.037` | `0.16%` / `23:00Z` | `+16.79` / `-2.8/-3.7°C` / `3.0 km` | **`18.8–38.9`** (`35.53`) / `42.1` | `22.9%` / **`3.40`** |
+| **4** | `exp06` (`v6-1`) | `pblh=4500 km=250 kh=350 fm=1.3 smcdry=0.02 rcmin=0.8 nc=2.5e8 evap=1.4` | `0.289` (`0.465`) | `1,483 s` (`2.87×`) | `32.4` / `13.0` / `0.015` | `0.14%` / `23:30Z` | `+12.14` / `-3.1/-3.4°C` / `0 km` | `19.1–38.7` (`35.44`) / `41.4` | `22.2%` / `3.20` |
+| **5** | `exp02` (`v6-1`) | `pblh=4500 km=250 kh=350 fm=1.3 smcdry=0.02 rcmin=0.8` | `0.324` (`0.491`) | `1,507 s` (`2.82×`) | `28.7` / `10.1` / `0.013` | `0.12%` / `23:30Z` | `+10.15` / `-3.2/-3.3°C` / `0 km` | `19.1–38.7` (`35.44`) / `41.4` | `22.3%` / `3.32` |
+| **6** | `exp05` (`t2`) | `pblh=4500 km=200 kh=350 fm=1.2 z0=0.6 smcdry=0.02 rcmin=0.8 cu=0.30` | `0.580` (`0.601`) | `1,369 s` (`3.11×`) | `11.0` / `10.3` / **`1.607`** | `47.1%` / `17:00Z` | `+0.48` / — / `0 km` | `19.1–38.8` (`35.58`) / `41.9` | `22.7%` / `3.30` |
+| **7** | `exp09` (`t2`) | `cloud_cap=1 pblh=2400 km=70 kh=90 cs=0.18 fm=1.3 smcdry=0.02 rcmin=0.8 evap=1.25` | `0.588` (`0.690`) | **`1,335 s`** (`3.18×`) | `2.4` / `1.1` / `0.003` | `0.05%` / `00:00Z` | `+1.93` / — / `0 km` | `19.1–38.7` (`35.52`) / `41.5` | `23.5%` / `3.40` |
+| **8** | `exp07` (`t2`) | `pblh=4500 km=200 kh=350 cs=0.15 fm=1.25 z0=0.6 smcdry=0.02 rcmin=0.8 nc=5e7 evap=1.3 cu=0.20` | `0.590` (`0.596`) | `1,407 s` (`3.02×`) | `7.7` / `7.1` / `1.205` | `40.3%` / `17:30Z` | `+0.48` / — / `0 km` | `19.1–38.9` (`35.59`) / `41.7` | `22.7%` / `3.39` |
+| **9** | `exp03` (`t2`) | `exp02` + `cu=0.15` | `0.591` (`0.584`) | `1,388 s` (`3.06×`) | `6.0` / `5.5` / `0.956` | `35.2%` / `18:00Z` | `+0.48` / — / `0 km` | `19.1–38.6` (`35.38`) / **`41.2`** | `22.3%` / `3.32` |
+| **10** | `exp10` (`t2`) | `exp08` + `cs=0.15 z0=0.55 nc=2.5e8 evap=1.35 cu=0.10` | `0.602` (`0.555`) | `1,412 s` (`3.01×`) | `4.4` / `3.7` / `0.676` | **`25.5%`** / `19:00Z` | `+0.52` / — / `0 km` | `18.8–38.5` (`35.35`) / `41.7` | `22.8%` / `3.27` |
+| **11** | `exp01` (`v6-1`) | `cloud_cap=1 pblh=2200 km=60 kh=80` | `0.623` (`0.716`) | `1,556 s` (`2.73×`) | `4.9` / `2.7` / `0.009` | `0.16%` / `23:45Z` | `+1.66` / — / `0 km` | `19.2–40.9` (`36.29`) / `44.1` | `20.8%` / `3.30` |
+
+*References — Real Obs (`d02`): peak `80.0 mm` (1 km) / `64.8 mm` (3 km), mean `2.23`, `>1% 24.9%`, `T2 19.4–35.0°C`, wind `12.9` sust. / `16.0` gust. Fortran WRF `v4.8.1`: `4,251 s`, `d02` peak `83.8`, mean `1.45`, `>1% 18.0%`, `W +19.3`, `T2 17.2–35.9°C`; `d01 >1% 22.3%`, `1h 3.45 mm`.*
+
+**Clear physical insights from all 10 experiments:**
+1. **`#1 exp04` is the unanimous winner** (both `storm_score = 0.066` and `balanced_score = 0.295`): **`d02` peak rain `86.1 mm`** (WRF `83.8`, MRMS 1 km `80.0`), **peak updraft `+18.55 m/s`** (WRF `+19.30`), downdraft **`-3.09 m/s`**, **`-2.9 / -3.6 °C` cold pool**, `3.0 km` propagation, **`d02 21Z p95 T2 = 35.81 °C`** (WRF `35.92`, ASOS `35.0`), **`d02 T2 min = 19.11 °C`** (ASOS `19.44`), **`TSK max = 42.48 °C` (`-17.3 °C` vs `v6`)**, **`d01 >1 mm = 22.8%`** (WRF `22.3%`), **`d01 1h = 3.32 mm`** (WRF `3.45`), **`24.68 min` (`2.87×` faster than WRF, `16.4×` less RAM)**.
+2. **Shallow PBL caps hurt explicit convection (`exp01`, `exp09`):** `pblh <= 2200–2400 m` monotonically choked `d02` storms (`4.9` / `2.4 mm` vs `25.6` at `3800 m` and `86.1–107.2` at `4500 m`).
+3. **Gray-zone `cu_d02_scale > 0` (`exp03/05/07/10`) creates a clean bifurcation:** produces realistic domain-mean rain (`0.68–1.61 mm`) and `25.5–47.1% >1 mm` starting at `17–19Z` (e.g., `exp10` hits **`25.5%`** vs MRMS `24.9%`), **but** drains CAPE before explicit convective updrafts can erupt (`W max <= +0.52 m/s`, zero cold pools, zero cores `>11 mm`).
+4. **Lower `cs_d02=0.12` + higher `kh_max=450` + `z0_scale=0.5` (`exp04`, `exp08`) unlocks near-WRF convective intensity** (`86–107 mm`, `+16.8–18.6 m/s`, `-3.6°C` cold pools) while keeping surface temperatures tightly bounded (`21Z p95 = 35.5–35.8 °C`).
+5. **Microphysics A/B (`exp06` vs `exp02`, and `exp11` vs `exp04`):** `mp_nc=2.5e8, evap_scale=1.4` deepened cold pools in both pairs (`exp02 → exp06`: `-3.27 → -3.43 °C`, `+10.2 → +12.1 m/s`; `exp04 → exp11`: `-3.56 → -3.94 °C`, `3×3` rain `35.5 → 40.1 mm`, peak `86.1 → 89.6 mm`), while `exp04` remained #1 on both `storm_score` (`0.066` vs `0.081`) and `balanced_score` (`0.295` vs `0.307`) with `W +18.55 m/s` vs `exp11` `+18.28 m/s`.
+6. **Hardware note:** `epyc-t2` ran consistently `~8–11%` faster than `epyc-v6-1` (`1,335–1,466 s` vs `1,463–1,556 s`) despite identical `AMD EPYC 7B12` model strings.
+
+**`v6.3` sweep artifacts:** `sweep_v6p3_summary.json`, `exp01_summary.json`..`exp11_summary.json`, `stage_exp01.json`..`stage_exp10.json`, `stage_cpp_v6p3_exp11_epyc_24h.json`, `telemetry_exp01.csv`..`telemetry_exp10.csv`, `telemetry_cpp_v6p3_exp11_epyc_24h.csv` in [benchmark/](./).
+
 ## Same-CPU (`AMD EPYC 7B12`) 1-Hour & 24-Hour Benchmarks: `wrf-cpp` `v5b_lto` vs Fortran WRF v4.8.1
 
 > [!NOTE]
@@ -264,9 +296,57 @@ Surgical data-driven fix retaining `v6.1` Fix A verbatim while (1) removing YSU 
 
 Artifacts: `telemetry_cpp_v5b_lto_epyc_24h.csv`, `stage_cpp_v5b_lto_epyc_24h.json`, `epyc_24h_summary.json`, `telemetry_cpp_v5b_lto_epyc_1h.csv`, `telemetry_cpp_v5b_lto_epyc_1h_t8_b.csv`, `telemetry_cpp_v5b_lto_epyc_1h_t4_a.csv`, `telemetry_cpp_v5b_lto_epyc_0p1h_t{4,8}_runa.csv`, `telemetry_cpp_v5b_lto_epyc_build.csv`, and `stage_cpp_v5b_lto_epyc_*.json` in this directory; summaries under `v5b_lto_epyc_24h` and `v5b_lto_epyc_1h` in `metrics_cpp.json`.
 
+## Compute Profile: Why Finite-Volume NWP Stencils Do Not Use Matrix Math (GEMM / Tensor Cores)
+
+There is **zero dense matrix math** (no GEMM, BLAS, LAPACK, Eigen, or Tensor Core ops) in `wrf-cpp` or standard WRF-ARW. Unlike AI weather models (GraphCast, FourCastNet, Aurora), finite-volume NWP solvers are **memory-bandwidth + stencil + scalar-physics bound**:
+
+1. **Explicit 3D finite-volume stencils** ([`src/dynamics.cpp`](../src/dynamics.cpp)): 5th-order horizontal / 3rd-order vertical upwind advection, divergence, pressure-gradient, and Smagorinsky diffusion — pure neighbor reads and fused multiply-adds (`FMA`).
+2. **Tiny 1D tridiagonal solves (`O(Nz)`, Thomas algorithm)** — the only linear systems in the codebase:
+   - Implicit vertical acoustic solve (`45` unknowns/column, SIMD-tiled 16 columns wide) in [`src/dynamics.cpp`](../src/dynamics.cpp)
+   - Implicit vertical PBL diffusion (`44` unknowns/column, SIMD-tiled) in [`src/physics.cpp`](../src/physics.cpp) (`solve_tridiag_strip`)
+   - 4-layer soil heat & moisture diffusion (`4` unknowns/column) in [`src/physics.cpp`](../src/physics.cpp) (`solve_soil_temp_4layer`, `solve_soil_moist_4layer`)
+3. **Scalar transcendental physics** ([`src/physics.cpp`](../src/physics.cpp)): `exp`/`log`/`pow`/`cbrt` for thermodynamics, 2-moment PSDs, 10-band radiation, and Noah-MP ET — accelerated with branchless AVX2-vectorizable `fast_expf`/`fast_logf`.
+
+### Why CNN-style GEMM / `im2col` / Tensor Cores Do Not Fit Here
+
+Structurally, a horizontal finite-volume advection stencil *is* a tiny 1D convolution (e.g. 6 neighbors along `x` in `reconstruct_5th_upwind`), yet four constraints keep matrix engines from accelerating it:
+
+1. **1 channel vs. 256+ channels (memory-bandwidth bottleneck):** CNNs turn convolutions into fast GEMM (`im2col`) by reusing each pixel across `64–1024` channels. A WRF advection step updates **1 scalar channel** (`u`, `t`, `qv`, etc.) at ~6 FLOPs/byte; `im2col` would duplicate the 3D grid `6×` in RAM on an already memory-bandwidth-bound kernel, making it *slower* than direct SIMD register stencils.
+2. **Nonlinear, data-dependent weights & staggered grids:** Upwind stencils flip sign per face based on local wind (`vel >= 0 ? q6 - d5 : q6 + d5`), positive-definite limiters rescale fluxes per cell, and Arakawa-C staggering couples different grid shapes (`u` on `nx+1`, `v` on `ny+1`, `w` on `nz+1`) with terrain metrics (`c1h * mut + c2h`).
+3. **Precision (`FP32`/`FP64`, not `FP16`/`BF16`):** Matrix engines derive speed from low precision (~3–4 digits). Atmospheric dynamics subtracts nearly equal large terms (`∂p/∂z + ρg ≈ 0` to extract tiny buoyancy perturbations) and enforces exact mass conservation, where `FP16`/`BF16` fails from catastrophic cancellation.
+4. **Column physics has no horizontal neighbors:** Half the runtime sits in branchy, transcendental, sequential-in-`z` column physics (2-moment microphysics, 10-band radiation, Noah-MP ET, Thomas solves).
+
+**What actually accelerates `wrf-cpp`:** unit-stride `i` layout, cache-line SIMD tiling (`kVec = 16` floats), zero-allocation workspaces, active-row / cloud-free skipping, and memory bandwidth — on GPUs, **HBM bandwidth** accelerates direct stencils `10–30×` without matrix ops, while matrix engines help only when replacing slow column physics with a **neural-network emulator** or adopting a full ML/hybrid model (NeuralGCM, GraphCast, FourCastNet).
+
+## Future Performance Experiments & Optimization Roadmap
+
+Because `wrf-cpp` is memory-bandwidth + stencil + column-physics bound (`1,503.52 s` for 24 h on 4c/8t `AMD EPYC 7B12`, `376.2 MiB` RSS, `2.83×` faster than Fortran WRF `v4.8.1`), future optimization experiments fall into four tiers:
+
+### 1. Same-CPU Optimizations (`~1.5×–2.5×` faster on EPYC, no GPU required)
+- **Per-kernel profiling first:** Add lightweight timers (or `perf record`) around `dynamics_rk3`, `acoustic_substeps`, `scalar_advection`, `step_radiation`, `pbl`, `microphysics`, and `bdy`. `v6` added `~390 s` over `v5b_lto` (`1,114 → 1,503 s`); profiling will pinpoint the top 2 hotspots immediately.
+- **SIMD-tile `step_radiation` (`kVec = 16`):** [`src/physics.cpp`](../src/physics.cpp) currently runs the 6-band LW + 4-band SW loops scalar column-by-column `(j, i)`. Batching 16 columns like `ColStrip` unlocks full AVX2/FMA vectorization (`~3–5×` faster radiation).
+- **L2 cache-blocking & loop fusion in [`src/dynamics.cpp`](../src/dynamics.cpp):** Each RK3 stage runs ~8–10 separate full-3D passes over `(44, 102, 102)` (`~20 MB`, exceeding EPYC 7B12's `16 MiB` L3). Fusing RHS + divergence + Smagorinsky passes or tiling `(j, i)` into L2 (`2 MiB`/core) cuts DRAM traffic `~30–50%`.
+- **Larger timestep (`dt = 45–54 s` on `d01`, `15–18 s` on `d02`):** Standard WRF runs up to `6×dx` (`18 s` at `3 km`) with `w_damping=1`. Testing `dt = 15 s` or `18 s` gives `~1.25×–1.5×` speedup if acoustic substeps & CFL remain stable.
+- **PGO + Clang + AVX-512:** Profile-Guided Optimization (`-fprofile-generate` / `-fprofile-use`) typically adds `~8–15%`; AVX-512 CPUs (EPYC Zen 4/5 or Xeon Sapphire Rapids) double SIMD lane width (`16` floats/register vs AVX2's `8`).
+- **Cache physics scratch buffers & async NetCDF I/O:** Cache `km_buf` / `u0_buf` / `v0_buf` inside `step_physics` (removing per-step `~1.8 MB` allocations) and overlap the `~38 s` NetCDF writer on a background `std::thread`.
+
+### 2. GPU Port (`~10×–30×` faster — 24 h forecast in ~1–2 min)
+- The entire 24 h `d01 + d02` state is only **`376 MiB`**, so 100% of the simulation fits inside GPU VRAM with zero host↔device transfers except async history dumps.
+- T4 (`320 GB/s`), L4 (`300 GB/s`), A100 (`2,000 GB/s`), and H100 (`3,350 GB/s`) offer `6×–65×` higher memory bandwidth than a 4-core Colab EPYC VM.
+- Cleanest paths: port the flat `(k, j, i)` kernels in [`src/dynamics.cpp`](../src/dynamics.cpp) and [`src/physics.cpp`](../src/physics.cpp) to **CUDA** (Colab T4/L4/A100) or **Kokkos** (portable CPU + NVIDIA + AMD).
+
+### 3. Hybrid Physics + Neural Emulators (`2×–5×` on column physics)
+- Replace 10-band radiation (or 2-moment microphysics) with a compact column-wise neural emulator (MLP/1D-CNN) trained on RRTMGP/Thompson outputs — unlocking **GPU Tensor Cores** where dense matrix engines excel.
+
+### 4. Multi-Node Scaling (larger domains)
+- Add **MPI halo exchange** alongside OpenMP for domains much larger than `300 × 300 km` (e.g., `1000 × 1000 km` at `1 km` grid spacing).
+
+*Highest-ROI next experiments on Colab:* **(a)** CPU profiling + SIMD radiation + `dt = 15–18 s` + PGO (`~2×` faster on EPYC), or **(b)** a Colab L4/A100 CUDA port (`~15–30×` faster).
+
 ## Artifacts
 
 - Raw metrics & hardware/software fingerprint (all `v0`–`v6.2` stages): [metrics_cpp.json](metrics_cpp.json)
+- `v6.3` 10-way sweep consolidated ranking & metrics: [sweep_v6p3_summary.json](sweep_v6p3_summary.json)
 - Real-world observation ground truth (`d02`, NOAA MRMS + IEM `OK_ASOS`): [observations_ok_20260715.json](observations_ok_20260715.json)
-- 56 `monitor.py` `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 `v5b_lto` EPYC + 9 `v6`/`v6.1`/`v6.2` EPYC CSVs) in [benchmark/](./)
+- 67 `monitor.py` `/proc` telemetry CSVs (`telemetry_*.csv`, incl. 7 `v5b_lto` + 9 `v6`/`v6.1`/`v6.2` + 11 `v6.3` sweep EPYC CSVs) in [benchmark/](./)
 - Track A Fortran WRF v4.8.1 baseline report: [wrf-benchmark/benchmark-report.md](wrf-benchmark/benchmark-report.md)

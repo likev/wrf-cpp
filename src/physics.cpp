@@ -805,7 +805,8 @@ inline void load_strip_thermo(DomainState& s, int j, int i0, int nv, Real dt_rad
 /// and deep-soil relaxation toward `s.tmn`.
 inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Real dz_soil[4],
                                  Real p_0, Real pi_0, Real theta_a, Real qv_a, Real rho_0,
-                                 Real z_1_raw, Real u_0, Real v_0) noexcept {
+                                 Real z_1_raw, Real u_0, Real v_0,
+                                 const PhysicsTuning& tune) noexcept {
     const bool is_water = s.xland(j, i) >= static_cast<Real>(1.5);
     const Real T_a = clamp_r(theta_a * pi_0, static_cast<Real>(180.0), static_cast<Real>(350.0));
     const Real ws = std::max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0));
@@ -818,8 +819,10 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
                            ? kR0
                            : clamp_r(s.vegfra(j, i) * static_cast<Real>(0.01),
                                      kR0, static_cast<Real>(0.95));
-    const Real z0_raw = is_water ? static_cast<Real>(1.0e-4)
-                                 : (f_veg * veg.z0_veg + (kR1 - f_veg) * static_cast<Real>(0.02));
+    const Real z0_raw = is_water
+                            ? static_cast<Real>(1.0e-4)
+                            : (f_veg * veg.z0_veg + (kR1 - f_veg) * static_cast<Real>(0.02)) *
+                                  tune.z0_scale;
     const Real z0 = clamp_r(z0_raw, static_cast<Real>(1.0e-4), static_cast<Real>(2.0));
     const Real log_zm = log_r(z_1 / z0 + kR1);
     const Real vk_zm = kVonKarman / log_zm;
@@ -833,7 +836,7 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
     Real f_stab_h = kR1;
     if (rib < kR0) {
         const Real mrib = -rib;
-        f_stab_m = std::min(static_cast<Real>(1.8),
+        f_stab_m = std::min(tune.fm_max,
                             kR1 + static_cast<Real>(9.4) * mrib /
                                       (kR1 + static_cast<Real>(7.5) * c_dmn *
                                                  sqrt_r(mrib * z_1 / z0)));
@@ -911,7 +914,7 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
 
     // 3-pathway ET coefficients (Noah SMCDRY bare-soil FXEXP=1.5 + 4-layer deep roots).
     const Real lai_eff = (f_veg > kR0) ? std::max(static_cast<Real>(0.2), s.lai(j, i)) : kR0;
-    constexpr Real smcdry = static_cast<Real>(0.04);
+    const Real smcdry = tune.smcdry;
     const Real beta_soil =
         pow_r(clamp_r((smois[0] - smcdry) / std::max(static_cast<Real>(0.05), smcref - smcdry),
                       kR0, kR1),
@@ -952,7 +955,7 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
         const Real f4 = clamp_r(kR1 / (kR1 + static_cast<Real>(0.02) * vpd_hpa),
                                 static_cast<Real>(0.15), kR1);
         const Real g_s = std::max(static_cast<Real>(1.0e-3), lai_eff * f1 * f2 * f3 * f4);
-        const Real r_c = clamp_r(veg.r_cmin / g_s, static_cast<Real>(30.0),
+        const Real r_c = clamp_r((veg.r_cmin * tune.rcmin_scale) / g_s, static_cast<Real>(30.0),
                                  static_cast<Real>(5000.0));
         trans_fac = r_a / (r_a + r_c);
     }
@@ -1032,12 +1035,13 @@ inline void surface_and_soil_col(DomainState& s, Real dt, int j, int i, const Re
 inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColStrip& cs,
                            Real* __restrict__ km_buf, const Real* __restrict__ u0_row,
                            const Real* __restrict__ v0_s,
-                           const Real* __restrict__ v0_n) noexcept {
+                           const Real* __restrict__ v0_n,
+                           const PhysicsTuning& tune) noexcept {
     const int nz = s.nz;
     const int ny = s.ny;
     const int nx = s.nx;
     constexpr Real ri_crit = static_cast<Real>(0.25);
-    constexpr Real k_bg = static_cast<Real>(0.5);
+    const Real k_bg = tune.kbg_free;
 
     const Real* __restrict__ hfx_r = s.hfx.row_ptr(j) + i0;
     const Real* __restrict__ qfx_r = s.qfx.row_ptr(j) + i0;
@@ -1068,8 +1072,15 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
         const Real* __restrict__ ur = s.u.row_ptr(k, j) + i0;
         const Real* __restrict__ vs = s.v.row_ptr(k, j) + i0;
         const Real* __restrict__ vn = s.v.row_ptr(k, j + 1) + i0;
+        const Real* __restrict__ qc_r = tune.pbl_cloud_cap ? (s.qc.row_ptr(k, j) + i0) : nullptr;
         for (int v = 0; v < nv; ++v) {
             if (done[v]) continue;
+            if (qc_r && qc_r[v] > static_cast<Real>(1.0e-5)) {
+                pblh[v] = cs.z[offm1 + v];
+                done[v] = 1;
+                ++n_done;
+                continue;
+            }
             const Real thvk = cs.th[off + v] * (kR1 + static_cast<Real>(0.61) * cs.qv[off + v]);
             const Real uk = static_cast<Real>(0.5) * (ur[v] + ur[v + 1]);
             const Real vk = static_cast<Real>(0.5) * (vs[v] + vn[v]);
@@ -1098,7 +1109,7 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
         const Real qfx = qfx_r[v];
         const Real ust = clamp_r(ust_r[v], static_cast<Real>(0.02), static_cast<Real>(5.0));
         const Real pmin = (hfx > kR0) ? static_cast<Real>(150.0) : static_cast<Real>(50.0);
-        const Real h = clamp_r(pblh[v], pmin, static_cast<Real>(3800.0));
+        const Real h = clamp_r(pblh[v], pmin, tune.pblh_max);
         pblh[v] = h;
         inv_pblh[v] = kR1 / h;
         pblh_r[v] = h;
@@ -1136,8 +1147,8 @@ inline void pbl_mass_strip(DomainState& s, Real dt, int j, int i0, int nv, ColSt
                 const Real zeta = clamp_r(z_half * inv_pblh[v], kR0, kR1);
                 const Real omz = kR1 - zeta;
                 const Real k_pbl = kVonKarman * ws_pbl[v] * z_half * omz * omz;
-                km = clamp_r(k_pbl, k_bg, static_cast<Real>(150.0));
-                kh = clamp_r(k_pbl * static_cast<Real>(1.15), k_bg, static_cast<Real>(180.0));
+                km = clamp_r(k_pbl, k_bg, tune.km_max);
+                kh = clamp_r(k_pbl * static_cast<Real>(1.15), k_bg, tune.kh_max);
             } else {
                 const Real duk =
                     static_cast<Real>(0.5) * ((uk1[v] + uk1[v + 1]) - (uk0[v] + uk0[v + 1]));
@@ -1435,11 +1446,11 @@ inline void cumulus_col(DomainState& s, Real dt, int j, int i, int v_off, double
 /// - 2-moment size-sorting sedimentation (v_mass > v_num)
 /// - Exact column water & moist enthalpy conservation.
 inline void microphysics_col_active(DomainState& s, Real dt, int j, int i, int v_off,
-                                    ColStrip& cs) noexcept {
+                                    ColStrip& cs, const PhysicsTuning& tune) noexcept {
     const int nz = s.nz;
     const double dt_d = static_cast<double>(dt);
-    constexpr double kNc = 1.0e8;          // Clean-continental cloud droplet number (# / m^3)
-    constexpr double kNcCm3 = kNc * 1.0e-6;  // 100 cm^-3
+    const double kNc = std::max(1.0e6, static_cast<double>(tune.mp_nc));
+    const double kNcCm3 = kNc * 1.0e-6;
     const double kk_auto_coef = 1350.0 * std::pow(kNcCm3, -1.79);
     const double r0_mass = (4.0 / 3.0) * kPi_d * 1000.0 * std::pow(25.0e-6, 3.0);
     constexpr double lv2_cprv = (kLv_d * kLv_d) / (kCp_d * kRv_d);
@@ -1676,7 +1687,9 @@ inline void microphysics_col_active(DomainState& s, Real dt, int j, int i, int v
                 const double dq_wb =
                     std::max(0.0, qvs_w - qv) * 0.9 / (1.0 + lv2_cprv * qvs_w / (T_cur * T_cur));
                 const double dq_evap_r =
-                    std::min({qr, dq_wb, (-S) * f_v / (rho_k * AB) * dt_d});
+                    std::min({qr, dq_wb,
+                              (-S) * f_v / (rho_k * AB) * dt_d *
+                                  static_cast<double>(tune.evap_scale)});
                 if (dq_evap_r > 0.0) {
                     const double dn_evap_r = nr * (dq_evap_r / qr);
                     qr -= dq_evap_r;
@@ -1816,7 +1829,7 @@ inline void microphysics_col_active(DomainState& s, Real dt, int j, int i, int v
 
 /// Unit-stride cloud-free/subsaturated fast-skip mask across `nv` contiguous columns.
 inline void microphysics_strip(DomainState& s, Real dt, int j, int i0, int nv,
-                               ColStrip& cs) noexcept {
+                               ColStrip& cs, const PhysicsTuning& tune) noexcept {
     const int nz = s.nz;
     int active[kVec] = {};
     int n_active = 0;
@@ -1855,7 +1868,7 @@ inline void microphysics_strip(DomainState& s, Real dt, int j, int i0, int nv,
     if (n_active == 0) return;
     for (int v = 0; v < nv; ++v) {
         if (active[v]) {
-            microphysics_col_active(s, dt, j, i0 + v, v, cs);
+            microphysics_col_active(s, dt, j, i0 + v, v, cs, tune);
         }
     }
 }
@@ -2036,7 +2049,8 @@ inline void pbl_v_strip(DomainState& s, Real dt, int j, int i0, int nv,
 }
 
 /// Surface diagnostics using Zilitinkevich thermal roughness `z0h` for `t2` consistency.
-inline void surface_diag_strip(DomainState& s, int j, int i0, int nv) noexcept {
+inline void surface_diag_strip(DomainState& s, int j, int i0, int nv,
+                               const PhysicsTuning& tune) noexcept {
     const Real* __restrict__ xl = s.xland.row_ptr(j) + i0;
     const Real* __restrict__ pb0 = s.pb.row_ptr(0, j) + i0;
     const Real* __restrict__ p0 = s.p.row_ptr(0, j) + i0;
@@ -2074,8 +2088,10 @@ inline void surface_diag_strip(DomainState& s, int j, int i0, int nv) noexcept {
         const Real f_veg = is_water ? kR0
                                     : clamp_r(vegfra[v] * static_cast<Real>(0.01),
                                               kR0, static_cast<Real>(0.95));
-        const Real z0_raw = is_water ? static_cast<Real>(1.0e-4)
-                                     : (f_veg * veg.z0_veg + (kR1 - f_veg) * static_cast<Real>(0.02));
+        const Real z0_raw = is_water
+                                ? static_cast<Real>(1.0e-4)
+                                : (f_veg * veg.z0_veg + (kR1 - f_veg) * static_cast<Real>(0.02)) *
+                                      tune.z0_scale;
         const Real z0 = clamp_r(z0_raw, static_cast<Real>(1.0e-4), static_cast<Real>(2.0));
         const Real ust = clamp_r(ust_r[v], static_cast<Real>(0.02), static_cast<Real>(5.0));
         constexpr Real nu_air = static_cast<Real>(1.5e-5);
@@ -2090,7 +2106,7 @@ inline void surface_diag_strip(DomainState& s, int j, int i0, int nv) noexcept {
                           static_cast<Real>(30000.0), static_cast<Real>(115000.0));
         const Real phi_u =
             (tsk > T_0)
-                ? std::min(static_cast<Real>(2.5), static_cast<Real>(0.65) * sqrt_r(tsk - T_0))
+                ? std::min(static_cast<Real>(2.5), tune.phiu_scale * sqrt_r(tsk - T_0))
                 : kR0;
         const Real w_2m =
             clamp_r((log_r(static_cast<Real>(2.0) / z0h + kR1) + phi_u) /
@@ -2113,6 +2129,7 @@ void step_microphysics(DomainState& s, Real dt) {
     const int nz = s.nz;
     const int ny = s.ny;
     const int nx = s.nx;
+    const PhysicsTuning default_tune{};
 
 #pragma omp parallel
     {
@@ -2122,7 +2139,7 @@ void step_microphysics(DomainState& s, Real dt) {
             for (int i0 = 0; i0 < nx; i0 += kVec) {
                 const int nv = std::min(kVec, nx - i0);
                 load_strip_thermo(s, j, i0, nv, kR0, cs);
-                microphysics_strip(s, dt, j, i0, nv, cs);
+                microphysics_strip(s, dt, j, i0, nv, cs, default_tune);
             }
         }
     }
@@ -2373,6 +2390,7 @@ void step_surface_and_soil(DomainState& s, Real dt) {
     if (dt <= kR0) return;
     const int ny = s.ny;
     const int nx = s.nx;
+    const PhysicsTuning default_tune{};
 
     Real dz_soil[4] = {static_cast<Real>(0.1), static_cast<Real>(0.3),
                        static_cast<Real>(0.6), static_cast<Real>(1.0)};
@@ -2393,7 +2411,7 @@ void step_surface_and_soil(DomainState& s, Real dt) {
             const Real u_0 = static_cast<Real>(0.5) * (s.u(0, j, i) + s.u(0, j, i + 1));
             const Real v_0 = static_cast<Real>(0.5) * (s.v(0, j, i) + s.v(0, j + 1, i));
             surface_and_soil_col(s, dt, j, i, dz_soil, p_0, pi_0, theta_a, qv_a, rho_0, z_1_raw,
-                                 u_0, v_0);
+                                 u_0, v_0, default_tune);
         }
     }
 }
@@ -2419,6 +2437,7 @@ void step_pbl(DomainState& s, Real dt) {
     const Real* __restrict__ u0_p = u0_buf.get();
     const Real* __restrict__ v0_p = v0_buf.get();
     Real* __restrict__ km_p = km_buf.get();
+    const PhysicsTuning default_tune{};
 
 #pragma omp parallel
     {
@@ -2431,7 +2450,7 @@ void step_pbl(DomainState& s, Real dt) {
             for (int i0 = 0; i0 < nx; i0 += kVec) {
                 const int nv = std::min(kVec, nx - i0);
                 load_strip_thermo(s, j, i0, nv, kR0, cs);
-                pbl_mass_strip(s, dt, j, i0, nv, cs, km_p, u0_row, v0_s, v0_n);
+                pbl_mass_strip(s, dt, j, i0, nv, cs, km_p, u0_row, v0_s, v0_n, default_tune);
             }
         }
 #pragma omp for schedule(static) nowait
@@ -2489,12 +2508,13 @@ void step_cumulus(DomainState& s, Real dt) {
 void update_surface_diagnostics(DomainState& s) {
     const int ny = s.ny;
     const int nx = s.nx;
+    const PhysicsTuning default_tune{};
 
 #pragma omp parallel for schedule(static)
     for (int j = 0; j < ny; ++j) {
         for (int i0 = 0; i0 < nx; i0 += kVec) {
             const int nv = std::min(kVec, nx - i0);
-            surface_diag_strip(s, j, i0, nv);
+            surface_diag_strip(s, j, i0, nv, default_tune);
         }
     }
 }
@@ -2519,6 +2539,7 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
     const int nz = s.nz;
     const int ny = s.ny;
     const int nx = s.nx;
+    const PhysicsTuning& tune = cfg.tuning;
 
     Real dz_soil[4] = {static_cast<Real>(0.1), static_cast<Real>(0.3),
                        static_cast<Real>(0.6), static_cast<Real>(1.0)};
@@ -2528,8 +2549,9 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
 
     const bool do_cu = (cfg.cu_physics != 0);
     const double cu_scale =
-        do_cu ? gf_scale_factor(static_cast<double>(s.dx), static_cast<double>(s.dy)) : 0.0;
-    const bool run_cu_col = do_cu && (cu_scale > 0.0);
+        do_cu ? gf_scale_factor(static_cast<double>(s.dx), static_cast<double>(s.dy))
+              : ((tune.cu_d02_scale > kR0) ? static_cast<double>(tune.cu_d02_scale) : 0.0);
+    const bool run_cu_col = (cu_scale > 0.0);
     s.cu_t_tend.zero();
     s.cu_qv_tend.zero();
     s.cu_qc_tend.zero();
@@ -2568,10 +2590,10 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
                     const Real u_0 = static_cast<Real>(0.5) * (u0_row[i] + u0_row[i + 1]);
                     const Real v_0 = static_cast<Real>(0.5) * (v0_s[i] + v0_n[i]);
                     surface_and_soil_col(s, dt, j, i, dz_soil, cs.p[v], cs.pi[v], cs.th[v],
-                                         cs.qv[v], cs.rho[v], cs.z[v], u_0, v_0);
+                                         cs.qv[v], cs.rho[v], cs.z[v], u_0, v_0, tune);
                 }
 
-                pbl_mass_strip(s, dt, j, i0, nv, cs, km_p, u0_row, v0_s, v0_n);
+                pbl_mass_strip(s, dt, j, i0, nv, cs, km_p, u0_row, v0_s, v0_n, tune);
 
                 Real rain_before[kVec];
                 for (int v = 0; v < nv; ++v) {
@@ -2585,7 +2607,7 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
                     }
                 }
 
-                microphysics_strip(s, dt, j, i0, nv, cs);
+                microphysics_strip(s, dt, j, i0, nv, cs, tune);
 
                 // Intercept incremental precipitation into canopy water and infiltrate remainder.
                 for (int v = 0; v < nv; ++v) {
@@ -2632,11 +2654,11 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
             }
         }
 
-#pragma omp for schedule(static)
+        #pragma omp for schedule(static)
         for (int j = 0; j < ny; ++j) {
             for (int i0 = 0; i0 < nx; i0 += kVec) {
                 const int nv = std::min(kVec, nx - i0);
-                surface_diag_strip(s, j, i0, nv);
+                surface_diag_strip(s, j, i0, nv, tune);
             }
         }
     }

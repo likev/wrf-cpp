@@ -6,6 +6,23 @@
 
 namespace wrf {
 
+/// Optional physics-tuning knobs (defaults match promoted v6.3 exp04).
+struct PhysicsTuning {
+    bool pbl_cloud_cap = false;
+    Real pblh_max = static_cast<Real>(4500.0);
+    Real km_max = static_cast<Real>(200.0);
+    Real kh_max = static_cast<Real>(450.0);
+    Real kbg_free = static_cast<Real>(0.5);
+    Real fm_max = static_cast<Real>(1.2);
+    Real z0_scale = static_cast<Real>(0.5);
+    Real smcdry = static_cast<Real>(0.02);
+    Real rcmin_scale = static_cast<Real>(0.8);
+    Real phiu_scale = static_cast<Real>(0.65);
+    Real evap_scale = static_cast<Real>(1.0);
+    Real mp_nc = static_cast<Real>(1.0e8);
+    Real cu_d02_scale = static_cast<Real>(0.0);
+};
+
 /// Per-domain configuration matching Fortran WRF v4.8.1 300x300 km convective setup.
 struct DomainConfig {
     int id = 1;                    ///< Domain index (1 = outer d01, 2 = nested d02)
@@ -69,6 +86,9 @@ struct DomainConfig {
 
     // Optional two-way feedback (off by default: one-way nesting)
     bool feedback = false;
+
+    // Optional physics-tuning overrides (v6.2 defaults)
+    PhysicsTuning tuning{};
 };
 
 /// Default outer domain d01: 9 km, 99x99x44 mass cells, dt = 36 s.
@@ -140,6 +160,7 @@ inline DomainConfig make_d02_config() {
     c.acoustic_substeps = 6;
     c.spec_bdy_width = 5;
     c.interval_seconds = static_cast<Real>(10800.0);
+    c.c_s = static_cast<Real>(0.12);
     c.history_interval_min = static_cast<Real>(15.0);
     c.frames_per_outfile = 4;
     return c;
