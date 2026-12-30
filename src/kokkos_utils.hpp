@@ -75,11 +75,21 @@ template <typename T>
 using ConstRestrictView3D = Kokkos::View<const T***, Kokkos::LayoutRight, MemSpace, Kokkos::MemoryTraits<Kokkos::Restrict>>;
 
 template <typename T>
-using HostView1D = typename View1D<T>::HostMirror;
+using HostView1D = typename View1D<T>::host_mirror_type;
 template <typename T>
-using HostView2D = typename View2D<T>::HostMirror;
+using HostView2D = typename View2D<T>::host_mirror_type;
 template <typename T>
-using HostView3D = typename View3D<T>::HostMirror;
+using HostView3D = typename View3D<T>::host_mirror_type;
+
+template <typename T>
+KOKKOS_INLINE_FUNCTION constexpr T wrf_min(T a, T b) noexcept {
+    return (b < a) ? b : a;
+}
+
+template <typename T>
+KOKKOS_INLINE_FUNCTION constexpr T wrf_max(T a, T b) noexcept {
+    return (a < b) ? b : a;
+}
 
 template <typename T>
 KOKKOS_INLINE_FUNCTION T wrf_clamp(T v, T lo, T hi) noexcept {

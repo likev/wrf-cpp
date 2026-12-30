@@ -52,7 +52,7 @@ KOKKOS_INLINE_FUNCTION Real eval_mu_bdy_mass_view(
     const int d_xe = (nx - 1) - i;
     const int d_ys = j;
     const int d_ye = (ny - 1) - j;
-    const int b = Kokkos::min(Kokkos::min(d_xs, d_xe), Kokkos::min(d_ys, d_ye));
+    const int b = wrf_min(wrf_min(d_xs, d_xe), wrf_min(d_ys, d_ye));
     if (b >= W) return fallback_mu;
     Real sum = static_cast<Real>(0.0);
     int cnt = 0;
@@ -111,7 +111,7 @@ KOKKOS_INLINE_FUNCTION void relax_cell_2d(
     const int d_xe = (nx - 1) - i;
     const int d_ys = j;
     const int d_ye = (ny - 1) - j;
-    const int b = Kokkos::min(Kokkos::min(d_xs, d_xe), Kokkos::min(d_ys, d_ye));
+    const int b = wrf_min(wrf_min(d_xs, d_xe), wrf_min(d_ys, d_ye));
     if (b >= W) return;
     Real sum = static_cast<Real>(0.0);
     int cnt = 0;
@@ -146,7 +146,7 @@ KOKKOS_INLINE_FUNCTION void relax_cell_3d(
     const int d_xe = (nx - 1) - i;
     const int d_ys = j;
     const int d_ye = (ny - 1) - j;
-    const int bc = Kokkos::min(Kokkos::min(d_xs, d_xe), Kokkos::min(d_ys, d_ye));
+    const int bc = wrf_min(wrf_min(d_xs, d_xe), wrf_min(d_ys, d_ye));
     if (bc >= W) return;
 
     Real sum = kZero;
@@ -182,7 +182,7 @@ KOKKOS_INLINE_FUNCTION void relax_cell_3d(
         const Real im = (mh > kOne) ? (kOne / mh) : kOne;
         target *= im;
         if (convert_thm) {
-            const Real qv_c = Kokkos::max(kZero, (qsum * inv_cnt) * im);
+            const Real qv_c = wrf_max(kZero, (qsum * inv_cnt) * im);
             target = (kT0 + target) / (kOne + kRvOverRd * qv_c) - kT0;
         }
     }
@@ -452,12 +452,12 @@ void apply_zero_grad_nonneg_scalar(Field3D<Real>& q, int req_width) {
     auto qv = q.view();
 
     parallel_for_2d("zgrad_we", 0, nz, 0, ny, KOKKOS_LAMBDA(int k, int j) {
-        qv(k, j, 0) = Kokkos::max(kZero, qv(k, j, 1));
-        qv(k, j, nx - 1) = Kokkos::max(kZero, qv(k, j, nx - 2));
+        qv(k, j, 0) = wrf_max(kZero, qv(k, j, 1));
+        qv(k, j, nx - 1) = wrf_max(kZero, qv(k, j, nx - 2));
     });
     parallel_for_2d("zgrad_sn", 0, nz, 0, nx, KOKKOS_LAMBDA(int k, int i) {
-        qv(k, 0, i) = Kokkos::max(kZero, qv(k, 1, i));
-        qv(k, ny - 1, i) = Kokkos::max(kZero, qv(k, ny - 2, i));
+        qv(k, 0, i) = wrf_max(kZero, qv(k, 1, i));
+        qv(k, ny - 1, i) = wrf_max(kZero, qv(k, ny - 2, i));
     });
     if (W > 1) {
         parallel_for_3d("clamp_bdy_sn", 0, nz, 1, W, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {

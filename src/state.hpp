@@ -757,6 +757,38 @@ struct DomainState {
         swdown.sync_to_host(); glw.sync_to_host();
         hfx.sync_to_host(); qfx.sync_to_host(); tsk.sync_to_host(); pblh.sync_to_host();
     }
+
+    /// Synchronize all state fields from Kokkos device to host (no-op on CPU).
+    void sync_all_to_host() {
+        if constexpr (kIsHostExec) return;
+        znu.sync_to_host(); znw.sync_to_host(); dnw.sync_to_host(); dn.sync_to_host();
+        rdnw.sync_to_host(); rdn.sync_to_host();
+        c1h.sync_to_host(); c2h.sync_to_host(); c1f.sync_to_host(); c2f.sync_to_host();
+        dzs.sync_to_host();
+        hgt.sync_to_host(); msft.sync_to_host(); msfu.sync_to_host(); msfv.sync_to_host();
+        f.sync_to_host(); e.sync_to_host(); xlat.sync_to_host(); xlong.sync_to_host();
+        pb.sync_to_host(); phb.sync_to_host(); alb.sync_to_host(); alt.sync_to_host();
+        p.sync_to_host(); al.sync_to_host(); rho.sync_to_host(); z.sync_to_host();
+        temp.sync_to_host(); ww.sync_to_host(); eddy_k.sync_to_host();
+        mub.sync_to_host(); mu.sync_to_host(); mut.sync_to_host();
+        u.sync_to_host(); v.sync_to_host(); w.sync_to_host(); ph.sync_to_host();
+        t.sync_to_host();
+        qv.sync_to_host(); qc.sync_to_host(); qr.sync_to_host();
+        qi.sync_to_host(); qs.sync_to_host(); qg.sync_to_host();
+        nr.sync_to_host(); ni.sync_to_host(); ns.sync_to_host(); ng.sync_to_host();
+        tsk.sync_to_host(); tslb.sync_to_host(); smois.sync_to_host();
+        t2.sync_to_host(); u10.sync_to_host(); v10.sync_to_host();
+        psfc.sync_to_host(); rainc.sync_to_host(); rainnc.sync_to_host();
+        hfx.sync_to_host(); qfx.sync_to_host(); ust.sync_to_host(); pblh.sync_to_host();
+        swdown.sync_to_host(); glw.sync_to_host(); albedo.sync_to_host();
+        emiss.sync_to_host(); z0.sync_to_host(); vegfra.sync_to_host();
+        tmn.sync_to_host(); canwat.sync_to_host(); lai.sync_to_host();
+        lw_tend.sync_to_host(); sw_tend.sync_to_host();
+        pbl_t_tend.sync_to_host(); pbl_u_tend.sync_to_host();
+        pbl_v_tend.sync_to_host(); pbl_qv_tend.sync_to_host();
+        cu_t_tend.sync_to_host(); cu_qv_tend.sync_to_host(); cu_qc_tend.sync_to_host();
+        xland.sync_to_host(); ivgtyp.sync_to_host(); isltyp.sync_to_host();
+    }
 };
 
 }  // namespace wrf

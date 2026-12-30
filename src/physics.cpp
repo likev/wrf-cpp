@@ -36,7 +36,6 @@ constexpr Real kP0 = phys_const::p0;
 constexpr Real kInvP0 = kR1 / kP0;
 constexpr Real kLv = phys_const::Lv;
 constexpr Real kLf = phys_const::Lf;
-constexpr Real kLs = kLv + kLf;
 constexpr Real kRhoW = phys_const::rho_w;
 constexpr Real kTBase = phys_const::t_base_offset;
 constexpr Real kEp1 = kRv / kRd - kR1;
@@ -62,49 +61,11 @@ struct SoilProps {
     Real k_sat;
 };
 
-constexpr SoilProps kSoilTable[12] = {
-    {0.395f, 0.236f, 0.010f, 0.27f, 1.90f},
-    {0.421f, 0.283f, 0.028f, 0.26f, 1.80f},
-    {0.434f, 0.312f, 0.047f, 0.25f, 1.75f},
-    {0.476f, 0.360f, 0.084f, 0.22f, 1.50f},
-    {0.476f, 0.360f, 0.084f, 0.22f, 1.50f},
-    {0.439f, 0.329f, 0.066f, 0.25f, 1.70f},
-    {0.404f, 0.314f, 0.067f, 0.26f, 1.65f},
-    {0.464f, 0.387f, 0.120f, 0.22f, 1.40f},
-    {0.465f, 0.382f, 0.103f, 0.22f, 1.45f},
-    {0.406f, 0.338f, 0.100f, 0.24f, 1.50f},
-    {0.468f, 0.404f, 0.126f, 0.20f, 1.35f},
-    {0.468f, 0.412f, 0.138f, 0.20f, 1.30f},
-};
-
 struct VegProps {
     Real r_cmin;
     Real z0_veg;
     Real lai_ref;
     Real albedo_ref;
-};
-
-constexpr VegProps kVegTable[20] = {
-    {125.0f, 0.50f, 4.0f, 0.12f},
-    {150.0f, 0.55f, 4.5f, 0.13f},
-    {125.0f, 0.50f, 3.0f, 0.15f},
-    {100.0f, 0.50f, 3.5f, 0.16f},
-    {125.0f, 0.50f, 3.5f, 0.14f},
-    {150.0f, 0.20f, 2.0f, 0.18f},
-    {170.0f, 0.10f, 1.2f, 0.22f},
-    {100.0f, 0.30f, 2.5f, 0.17f},
-    {70.0f,  0.15f, 2.0f, 0.20f},
-    {45.0f,  0.08f, 2.2f, 0.19f},
-    {60.0f,  0.15f, 2.5f, 0.14f},
-    {40.0f,  0.10f, 2.8f, 0.18f},
-    {200.0f, 0.60f, 1.0f, 0.15f},
-    {50.0f,  0.14f, 2.5f, 0.18f},
-    {999.0f, 0.01f, 0.1f, 0.70f},
-    {999.0f, 0.01f, 0.1f, 0.30f},
-    {999.0f, 0.0001f, 0.1f, 0.08f},
-    {120.0f, 0.08f, 1.5f, 0.17f},
-    {150.0f, 0.05f, 1.0f, 0.19f},
-    {250.0f, 0.02f, 0.5f, 0.22f},
 };
 
 KOKKOS_INLINE_FUNCTION Real clamp_r(Real x, Real lo, Real hi) noexcept {
@@ -117,12 +78,46 @@ KOKKOS_INLINE_FUNCTION double clamp_d(double x, double lo, double hi) noexcept {
 
 KOKKOS_INLINE_FUNCTION SoilProps get_soil_props(int isltyp) noexcept {
     const int idx = (isltyp < 1) ? 5 : (isltyp > 12 ? 11 : (isltyp - 1));
-    return kSoilTable[idx];
+    switch (idx) {
+        case 0:  return SoilProps{0.395f, 0.236f, 0.010f, 0.27f, 1.90f};
+        case 1:  return SoilProps{0.421f, 0.283f, 0.028f, 0.26f, 1.80f};
+        case 2:  return SoilProps{0.434f, 0.312f, 0.047f, 0.25f, 1.75f};
+        case 3:  return SoilProps{0.476f, 0.360f, 0.084f, 0.22f, 1.50f};
+        case 4:  return SoilProps{0.476f, 0.360f, 0.084f, 0.22f, 1.50f};
+        case 5:  return SoilProps{0.439f, 0.329f, 0.066f, 0.25f, 1.70f};
+        case 6:  return SoilProps{0.404f, 0.314f, 0.067f, 0.26f, 1.65f};
+        case 7:  return SoilProps{0.464f, 0.387f, 0.120f, 0.22f, 1.40f};
+        case 8:  return SoilProps{0.465f, 0.382f, 0.103f, 0.22f, 1.45f};
+        case 9:  return SoilProps{0.406f, 0.338f, 0.100f, 0.24f, 1.50f};
+        case 10: return SoilProps{0.468f, 0.404f, 0.126f, 0.20f, 1.35f};
+        default: return SoilProps{0.468f, 0.412f, 0.138f, 0.20f, 1.30f};
+    }
 }
 
 KOKKOS_INLINE_FUNCTION VegProps get_veg_props(int ivgtyp) noexcept {
     const int idx = (ivgtyp < 1) ? 9 : (ivgtyp > 20 ? 19 : (ivgtyp - 1));
-    return kVegTable[idx];
+    switch (idx) {
+        case 0:  return VegProps{125.0f, 0.50f, 4.0f, 0.12f};
+        case 1:  return VegProps{150.0f, 0.55f, 4.5f, 0.13f};
+        case 2:  return VegProps{125.0f, 0.50f, 3.0f, 0.15f};
+        case 3:  return VegProps{100.0f, 0.50f, 3.5f, 0.16f};
+        case 4:  return VegProps{125.0f, 0.50f, 3.5f, 0.14f};
+        case 5:  return VegProps{150.0f, 0.20f, 2.0f, 0.18f};
+        case 6:  return VegProps{170.0f, 0.10f, 1.2f, 0.22f};
+        case 7:  return VegProps{100.0f, 0.30f, 2.5f, 0.17f};
+        case 8:  return VegProps{70.0f,  0.15f, 2.0f, 0.20f};
+        case 9:  return VegProps{45.0f,  0.08f, 2.2f, 0.19f};
+        case 10: return VegProps{60.0f,  0.15f, 2.5f, 0.14f};
+        case 11: return VegProps{40.0f,  0.10f, 2.8f, 0.18f};
+        case 12: return VegProps{200.0f, 0.60f, 1.0f, 0.15f};
+        case 13: return VegProps{50.0f,  0.14f, 2.5f, 0.18f};
+        case 14: return VegProps{999.0f, 0.01f, 0.1f, 0.70f};
+        case 15: return VegProps{999.0f, 0.01f, 0.1f, 0.30f};
+        case 16: return VegProps{999.0f, 0.0001f, 0.1f, 0.08f};
+        case 17: return VegProps{120.0f, 0.08f, 1.5f, 0.17f};
+        case 18: return VegProps{150.0f, 0.05f, 1.0f, 0.19f};
+        default: return VegProps{250.0f, 0.02f, 0.5f, 0.22f};
+    }
 }
 
 KOKKOS_INLINE_FUNCTION Real exp_r(Real x) noexcept { return wrf_fast_exp(x); }
@@ -165,7 +160,7 @@ KOKKOS_INLINE_FUNCTION double liquid_fraction_d(double T) noexcept {
 }
 
 KOKKOS_INLINE_FUNCTION double qsat_from_es_d(double p, double es) noexcept {
-    const double denom = Kokkos::max(p - es, 0.1 * p);
+    const double denom = wrf_max(p - es, 0.1 * p);
     return clamp_d(kEp2_d * es / denom, 0.0, 0.25);
 }
 
@@ -177,7 +172,7 @@ KOKKOS_INLINE_FUNCTION Real es_mix_fast(Real T) noexcept {
 }
 
 KOKKOS_INLINE_FUNCTION Real qsat_from_es(Real p, Real es) noexcept {
-    const Real denom = Kokkos::max(p - es, static_cast<Real>(0.1) * p);
+    const Real denom = wrf_max(p - es, static_cast<Real>(0.1) * p);
     return clamp_r(kEp2 * es / denom, kR0, static_cast<Real>(0.25));
 }
 
@@ -267,20 +262,20 @@ KOKKOS_INLINE_FUNCTION Real cell_p_v(const PhysViews& pv, int k, int j, int i) n
 
 KOKKOS_INLINE_FUNCTION Real cell_dm_v(const PhysViews& pv, int k, Real mut_ij) noexcept {
     const Real mu_d = pv.c1h(k) * mut_ij + pv.c2h(k);
-    return Kokkos::max(static_cast<Real>(1e-6), mu_d * Kokkos::abs(pv.dnw(k)) * kInvG);
+    return wrf_max(static_cast<Real>(1e-6), mu_d * Kokkos::abs(pv.dnw(k)) * kInvG);
 }
 
 KOKKOS_INLINE_FUNCTION Real cell_rho_v(const PhysViews& pv, int k, int j, int i, Real p, Real T, Real qv) noexcept {
     const Real r = pv.rho(k, j, i);
     if (r > static_cast<Real>(1e-4) && Kokkos::isfinite(static_cast<double>(r))) return r;
-    const Real tv = Kokkos::max(static_cast<Real>(100.0), T * (kR1 + kEp1 * Kokkos::max(kR0, qv)));
-    return Kokkos::max(static_cast<Real>(1e-4), p / (kRd * tv));
+    const Real tv = wrf_max(static_cast<Real>(100.0), T * (kR1 + kEp1 * wrf_max(kR0, qv)));
+    return wrf_max(static_cast<Real>(1e-4), p / (kRd * tv));
 }
 
 KOKKOS_INLINE_FUNCTION Real cell_dz_v(const PhysViews& pv, int k, int j, int i, Real dm_k, Real rho_k) noexcept {
     const Real dph = (pv.phb(k + 1, j, i) + pv.ph(k + 1, j, i)) - (pv.phb(k, j, i) + pv.ph(k, j, i));
     if (dph > kR0 && Kokkos::isfinite(static_cast<double>(dph))) return dph * kInvG;
-    return Kokkos::max(kR1, dm_k / Kokkos::max(static_cast<Real>(1e-5), rho_k));
+    return wrf_max(kR1, dm_k / wrf_max(static_cast<Real>(1e-5), rho_k));
 }
 
 /// Fixed-size stack strip workspace (kVec=16 on CPU, kVec=1 on GPU; ZERO std::vector!).
@@ -415,14 +410,14 @@ KOKKOS_INLINE_FUNCTION double compute_lambda_exp(double qx, double nx, double rh
 KOKKOS_INLINE_FUNCTION double vm_rain(double rho, double qr, double nr) noexcept {
     if (qr <= 1.0e-12) return 0.0;
     const double lam = compute_lambda_exp(qr, nr, 1000.0, 50.0e-6, 3.5e-3);
-    const double rho_fac = Kokkos::sqrt(1.2 / Kokkos::max(0.05, rho));
+    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
     return clamp_d(841.99667 * 1.9386 * Kokkos::pow(lam, -0.8) * rho_fac, 0.0, 9.5);
 }
 
 KOKKOS_INLINE_FUNCTION double vm_ice(double rho, double qi, double ni) noexcept {
     if (qi <= 1.0e-12) return 0.0;
     const double lam = compute_lambda_exp(qi, ni, 500.0, 10.0e-6, 300.0e-6);
-    const double rho_fac = Kokkos::sqrt(1.2 / Kokkos::max(0.05, rho));
+    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
     const double d_m = clamp_d(1.0 / lam, 10.0e-6, 300.0e-6);
     return clamp_d(700.0 * d_m * rho_fac, 0.0, 1.2);
 }
@@ -430,14 +425,14 @@ KOKKOS_INLINE_FUNCTION double vm_ice(double rho, double qi, double ni) noexcept 
 KOKKOS_INLINE_FUNCTION double vm_snow(double rho, double qs, double ns) noexcept {
     if (qs <= 1.0e-12) return 0.0;
     const double lam = compute_lambda_exp(qs, ns, 100.0, 100.0e-6, 6.0e-3);
-    const double rho_fac = Kokkos::sqrt(1.2 / Kokkos::max(0.05, rho));
+    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
     return clamp_d(11.72 * 1.67 * Kokkos::pow(lam, -0.41) * rho_fac, 0.0, 2.0);
 }
 
 KOKKOS_INLINE_FUNCTION double vm_graupel(double rho, double qg, double ng) noexcept {
     if (qg <= 1.0e-12) return 0.0;
     const double lam = compute_lambda_exp(qg, ng, 400.0, 150.0e-6, 8.0e-3);
-    const double rho_fac = Kokkos::sqrt(1.2 / Kokkos::max(0.05, rho));
+    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
     return clamp_d(19.3 * 1.60 * Kokkos::pow(lam, -0.37) * rho_fac, 0.0, 10.0);
 }
 
@@ -457,7 +452,7 @@ KOKKOS_INLINE_FUNCTION double sediment_species_2m(
             any_active = true;
             enforce_psd_bounds(qk, n[k], rho_x, d_min, d_max, d_def);
             const double vk = vm_fn(rk, qk, n[k]);
-            const double dz_eff = Kokkos::max(1.0, dmk / Kokkos::max(1.0e-5, rk));
+            const double dz_eff = wrf_max(1.0, dmk / wrf_max(1.0e-5, rk));
             const double cfl = vk * dt / dz_eff;
             if (cfl > max_cfl) max_cfl = cfl;
         } else {
@@ -484,7 +479,7 @@ KOKKOS_INLINE_FUNCTION double sediment_species_2m(
             const double nk = nmass[k] / dmk;
             const double vm = (qk > 1.0e-12) ? vm_fn(rk, qk, nk) : 0.0;
             const double vn = vm * num_speed_ratio;
-            const double dz_eff = Kokkos::max(1.0, dmk / Kokkos::max(1.0e-5, rk));
+            const double dz_eff = wrf_max(1.0, dmk / wrf_max(1.0e-5, rk));
             flux[k] = mk * clamp_d(vm * dts / dz_eff, 0.0, 1.0);
             nflux[k] = nmass[k] * clamp_d(vn * dts / dz_eff, 0.0, 1.0);
         }
@@ -616,11 +611,11 @@ KOKKOS_INLINE_FUNCTION void load_strip_thermo(
             }
             const Real Tk = thk * pik;
             const Real qvk = qv_r[v] > kR0 ? qv_r[v] : kR0;
-            const Real dmk = Kokkos::max(static_cast<Real>(1e-6), (c1 * mut_v[v] + c2) * dnw_g);
+            const Real dmk = wrf_max(static_cast<Real>(1e-6), (c1 * mut_v[v] + c2) * dnw_g);
             Real rk = rho_r[v];
             if (!(rk > static_cast<Real>(1e-4))) {
-                const Real tv = Kokkos::max(static_cast<Real>(100.0), Tk * (kR1 + kEp1 * qvk));
-                rk = Kokkos::max(static_cast<Real>(1e-4), pk / (kRd * tv));
+                const Real tv = wrf_max(static_cast<Real>(100.0), Tk * (kR1 + kEp1 * qvk));
+                rk = wrf_max(static_cast<Real>(1e-4), pk / (kRd * tv));
             }
             const Real zk = z_r[v] - hgt_r[v];
             po[v] = pk;
@@ -641,8 +636,8 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     Real z_1_raw, Real u_0, Real v_0, const PhysicsTuning& tune) noexcept {
     const bool is_water = pv.xland(j, i) >= static_cast<Real>(1.5);
     const Real T_a = clamp_r(theta_a * pi_0, static_cast<Real>(180.0), static_cast<Real>(350.0));
-    const Real ws = Kokkos::max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0));
-    const Real z_1 = Kokkos::max(static_cast<Real>(5.0), z_1_raw);
+    const Real ws = wrf_max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0));
+    const Real z_1 = wrf_max(static_cast<Real>(5.0), z_1_raw);
 
     const VegProps veg = get_veg_props(pv.ivgtyp(j, i));
     const SoilProps soil = get_soil_props(pv.isltyp(j, i));
@@ -660,18 +655,18 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
 
     const Real tsk = clamp_r(pv.tsk(j, i), static_cast<Real>(200.0), static_cast<Real>(350.0));
     const Real theta_s = tsk / pi_0;
-    const Real rib = (kG / Kokkos::max(static_cast<Real>(200.0), theta_a)) * (theta_a - theta_s) *
+    const Real rib = (kG / wrf_max(static_cast<Real>(200.0), theta_a)) * (theta_a - theta_s) *
                      z_1 / (ws * ws);
     Real f_stab_m = kR1, f_stab_h = kR1;
     if (rib < kR0) {
         const Real mrib = -rib;
-        f_stab_m = Kokkos::min(tune.fm_max,
+        f_stab_m = wrf_min(tune.fm_max,
                                kR1 + static_cast<Real>(9.4) * mrib /
                                          (kR1 + static_cast<Real>(7.5) * c_dmn *
                                                     sqrt_r(mrib * z_1 / z0)));
     } else {
         const Real d = kR1 + static_cast<Real>(4.7) * rib;
-        f_stab_m = Kokkos::max(static_cast<Real>(0.1), kR1 / (d * d));
+        f_stab_m = wrf_max(static_cast<Real>(0.1), kR1 / (d * d));
         f_stab_h = f_stab_m;
     }
     const Real ust = clamp_r(sqrt_r(c_dmn * f_stab_m) * ws, static_cast<Real>(0.02), static_cast<Real>(5.0));
@@ -681,13 +676,13 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     const Real k_B = is_water ? kR0
                               : clamp_r(static_cast<Real>(0.1) * kVonKarman * sqrt_r(ust * z0 / nu_air),
                                         static_cast<Real>(0.2), static_cast<Real>(2.0));
-    const Real z0h = Kokkos::max(static_cast<Real>(1.0e-5), z0 * exp_r(-k_B));
+    const Real z0h = wrf_max(static_cast<Real>(1.0e-5), z0 * exp_r(-k_B));
     const Real log_zh = log_r(z_1 / z0h + kR1);
     const Real c_dhn = clamp_r((kVonKarman * kVonKarman) / (log_zm * log_zh),
                                static_cast<Real>(3.0e-4), static_cast<Real>(0.03));
     if (rib < kR0) {
         const Real mrib = -rib;
-        f_stab_h = Kokkos::min(static_cast<Real>(3.5),
+        f_stab_h = wrf_min(static_cast<Real>(3.5),
                                kR1 + static_cast<Real>(15.0) * mrib /
                                          (kR1 + static_cast<Real>(7.5) * c_dhn *
                                                     sqrt_r(mrib * z_1 / z0)));
@@ -697,7 +692,7 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     Real w_star = kR0;
     if (tsk > T_a) {
         const Real hfx_prev = pv.hfx(j, i);
-        const Real wt_sfc = Kokkos::max(hfx_prev / (rho_0 * kCp),
+        const Real wt_sfc = wrf_max(hfx_prev / (rho_0 * kCp),
                                         static_cast<Real>(0.002) * (tsk - T_a));
         const Real pblh_eff = clamp_r(pv.pblh(j, i), static_cast<Real>(300.0), static_cast<Real>(2500.0));
         const Real buo_term = (kG / T_a) * wt_sfc * pblh_eff;
@@ -706,8 +701,8 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
                                   : kR0;
     }
     const Real wg = static_cast<Real>(1.2) * w_star;
-    const Real u_eff = Kokkos::max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0 + wg * wg));
-    const Real r_a = kR1 / Kokkos::max(c_h * u_eff, static_cast<Real>(1.0e-4));
+    const Real u_eff = wrf_max(kR1, sqrt_r(u_0 * u_0 + v_0 * v_0 + wg * wg));
+    const Real r_a = kR1 / wrf_max(c_h * u_eff, static_cast<Real>(1.0e-4));
     const Real qs_s = qsat_from_es(p_0, es_water(tsk));
     const Real d_h = rho_0 * kCp * c_h * u_eff;
 
@@ -722,22 +717,22 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     const Real smcmax = soil.smcmax;
     const Real smcref = soil.smcref;
     const Real smcwlt = soil.smcwlt;
-    const Real inv_avail = kR1 / Kokkos::max(static_cast<Real>(1.0e-3), smcref - smcwlt);
+    const Real inv_avail = kR1 / wrf_max(static_cast<Real>(1.0e-3), smcref - smcwlt);
 
     for (int k = 0; k < 4; ++k) {
         tslb[k] = clamp_r(pv.tslb(k, j, i), static_cast<Real>(200.0), static_cast<Real>(350.0));
         smois[k] = clamp_r(pv.smois(k, j, i), static_cast<Real>(0.01), smcmax);
         const Real sat_frac = clamp_r(smois[k] / smcmax, static_cast<Real>(0.05), kR1);
-        const Real ke = Kokkos::max(kR0, static_cast<Real>(0.7) * log_r(sat_frac) + kR1);
+        const Real ke = wrf_max(kR0, static_cast<Real>(0.7) * log_r(sat_frac) + kR1);
         cond_t[k] = soil.k_dry + ke * (soil.k_sat - soil.k_dry);
         cap_t[k] = static_cast<Real>(1.5e6) + static_cast<Real>(4.18e6) * smois[k];
         cond_w[k] = static_cast<Real>(5.0e-7);
     }
 
-    const Real lai_eff = (f_veg > kR0) ? Kokkos::max(static_cast<Real>(0.2), pv.lai(j, i)) : kR0;
+    const Real lai_eff = (f_veg > kR0) ? wrf_max(static_cast<Real>(0.2), pv.lai(j, i)) : kR0;
     const Real smcdry = tune.smcdry;
     const Real beta_soil = pow_r(
-        clamp_r((smois[0] - smcdry) / Kokkos::max(static_cast<Real>(0.05), smcref - smcdry),
+        clamp_r((smois[0] - smcdry) / wrf_max(static_cast<Real>(0.05), smcref - smcdry),
                 kR0, kR1),
         static_cast<Real>(1.5));
     const Real w0 = clamp_r((smois[0] - smcwlt) * inv_avail, kR0, kR1);
@@ -750,11 +745,11 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
                             ? clamp_r(albedo_raw, static_cast<Real>(0.05), static_cast<Real>(0.85))
                             : veg.albedo_ref;
     const Real emiss = clamp_r(pv.emiss(j, i), static_cast<Real>(0.8), kR1);
-    const Real swdn = Kokkos::max(kR0, pv.swdown(j, i));
-    const Real glw = Kokkos::max(kR0, pv.glw(j, i));
+    const Real swdn = wrf_max(kR0, pv.swdown(j, i));
+    const Real glw = wrf_max(kR0, pv.glw(j, i));
 
     Real canwat = clamp_r(pv.canwat(j, i), kR0, static_cast<Real>(2.0));
-    const Real canwat_max = Kokkos::max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
+    const Real canwat_max = wrf_max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
     const Real f_wet = (f_veg > kR0 && canwat > static_cast<Real>(1.0e-6))
                            ? pow_r(clamp_r(canwat / canwat_max, kR0, kR1),
                                    static_cast<Real>(2.0 / 3.0))
@@ -772,10 +767,10 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
         const Real f3 = clamp_r(kR1 - static_cast<Real>(0.0016) * dT_opt * dT_opt,
                                 static_cast<Real>(0.05), kR1);
         const Real e_a = qv_a * p_0 / kEp2;
-        const Real vpd_hpa = Kokkos::max(kR0, (es_water(T_a) - e_a) * static_cast<Real>(0.01));
+        const Real vpd_hpa = wrf_max(kR0, (es_water(T_a) - e_a) * static_cast<Real>(0.01));
         const Real f4 = clamp_r(kR1 / (kR1 + static_cast<Real>(0.02) * vpd_hpa),
                                 static_cast<Real>(0.15), kR1);
-        const Real g_s = Kokkos::max(static_cast<Real>(1.0e-3), lai_eff * f1 * f2 * f3 * f4);
+        const Real g_s = wrf_max(static_cast<Real>(1.0e-3), lai_eff * f1 * f2 * f3 * f4);
         const Real r_c = clamp_r((veg.r_cmin * tune.rcmin_scale) / g_s,
                                  static_cast<Real>(30.0), static_cast<Real>(5000.0));
         trans_fac = r_a / (r_a + r_c);
@@ -806,9 +801,9 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     if (q_pot > kR0) {
         e_dir = (kR1 - f_veg) * beta_soil * q_pot;
         e_t = f_veg * (kR1 - f_wet) * trans_fac * q_pot;
-        e_c = Kokkos::min(f_veg * f_wet * q_pot, canwat / dt);
+        e_c = wrf_min(f_veg * f_wet * q_pot, canwat / dt);
         qfx = e_dir + e_t + e_c;
-        canwat = Kokkos::max(kR0, canwat - e_c * dt);
+        canwat = wrf_max(kR0, canwat - e_c * dt);
     } else {
         qfx = q_pot;
     }
@@ -826,11 +821,11 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     constexpr Real rw[4] = {static_cast<Real>(0.10), static_cast<Real>(0.25),
                             static_cast<Real>(0.35), static_cast<Real>(0.30)};
     if (e_dir > kR0) {
-        smois[0] = Kokkos::max(smcdry, smois[0] - e_dir * dt / (kRhoW * dz_soil[0]));
+        smois[0] = wrf_max(smcdry, smois[0] - e_dir * dt / (kRhoW * dz_soil[0]));
     }
     if (e_t > kR0) {
         for (int k = 0; k < 4; ++k) {
-            smois[k] = Kokkos::max(smcwlt, smois[k] - (rw[k] * e_t * dt) / (kRhoW * dz_soil[k]));
+            smois[k] = wrf_max(smcwlt, smois[k] - (rw[k] * e_t * dt) / (kRhoW * dz_soil[k]));
         }
     }
     solve_soil_moist_4layer(dt, dz_soil, cond_w, smois);
@@ -857,7 +852,7 @@ KOKKOS_INLINE_FUNCTION void pbl_mass_strip(
         const Real hfx = pv.hfx(j, i);
         const Real thv = cs.th[v] * (kR1 + static_cast<Real>(0.61) * cs.qv[v]);
         thv0[v] = thv;
-        g_over_thv0[v] = kG / Kokkos::max(static_cast<Real>(200.0), thv);
+        g_over_thv0[v] = kG / wrf_max(static_cast<Real>(200.0), thv);
         u0[v] = static_cast<Real>(0.5) * (pv.u0_buf(j, i) + pv.u0_buf(j, i + 1));
         v0[v] = static_cast<Real>(0.5) * (pv.v0_buf(j, i) + pv.v0_buf(j + 1, i));
         pblh[v] = (hfx > kR0) ? static_cast<Real>(150.0) : static_cast<Real>(50.0);
@@ -886,12 +881,12 @@ KOKKOS_INLINE_FUNCTION void pbl_mass_strip(
             const Real vk = static_cast<Real>(0.5) * (vs[v] + vn[v]);
             const Real du = uk - u0[v];
             const Real dv = vk - v0[v];
-            const Real ws2 = Kokkos::max(kR1, du * du + dv * dv);
-            const Real dz_sfc = Kokkos::max(kR1, cs.z[off + v] - cs.z[v]);
+            const Real ws2 = wrf_max(kR1, du * du + dv * dv);
+            const Real dz_sfc = wrf_max(kR1, cs.z[off + v] - cs.z[v]);
             const Real rib = g_over_thv0[v] * (thvk - thv0[v]) * dz_sfc / ws2;
             if (rib >= ri_crit) {
                 const Real frac = (ri_crit - prev_rib[v]) /
-                                  Kokkos::max(static_cast<Real>(1e-6), rib - prev_rib[v]);
+                                  wrf_max(static_cast<Real>(1e-6), rib - prev_rib[v]);
                 pblh[v] = cs.z[offm1 + v] +
                           clamp_r(frac, kR0, kR1) * (cs.z[off + v] - cs.z[offm1 + v]);
                 done[v] = 1;
@@ -913,11 +908,11 @@ KOKKOS_INLINE_FUNCTION void pbl_mass_strip(
         pblh[v] = h;
         inv_pblh[v] = kR1 / h;
         pv.pblh(j, i) = h;
-        ws_pbl[v] = clamp_r(ust * (kR1 + static_cast<Real>(0.003) * Kokkos::max(kR0, hfx)),
+        ws_pbl[v] = clamp_r(ust * (kR1 + static_cast<Real>(0.003) * wrf_max(kR0, hfx)),
                             static_cast<Real>(0.1), static_cast<Real>(4.0));
         f_sfc_th[v] = hfx / (kCp * cs.pi[v]);
         f_sfc_qv[v] = (qfx < kR0)
-                          ? Kokkos::max(qfx, static_cast<Real>(-0.5) * cs.dm[v] * cs.qv[v] / dt)
+                          ? wrf_max(qfx, static_cast<Real>(-0.5) * cs.dm[v] * cs.qv[v] / dt)
                           : qfx;
     }
 
@@ -943,7 +938,7 @@ KOKKOS_INLINE_FUNCTION void pbl_mass_strip(
             const Real uc1 = static_cast<Real>(0.5) * (uk1[v] + uk1[v + 1]);
             const Real vc1 = static_cast<Real>(0.5) * (vs1[v] + vn1[v]);
             const Real z_half = static_cast<Real>(0.5) * (cs.z[off + v] + cs.z[off1 + v]);
-            const Real dz_half = Kokkos::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
+            const Real dz_half = wrf_max(kR1, cs.z[off1 + v] - cs.z[off + v]);
             const Real inv_dz = kR1 / dz_half;
             const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
             Real km = k_bg, kh = k_bg;
@@ -956,9 +951,9 @@ KOKKOS_INLINE_FUNCTION void pbl_mass_strip(
             } else {
                 const Real duk = uc1 - uc_prev[v];
                 const Real dvk = vc1 - vc_prev[v];
-                const Real s2 = Kokkos::max(static_cast<Real>(1e-8),
+                const Real s2 = wrf_max(static_cast<Real>(1e-8),
                                             (duk * duk + dvk * dvk) * inv_dz * inv_dz);
-                const Real n2 = (kG / Kokkos::max(static_cast<Real>(200.0),
+                const Real n2 = (kG / wrf_max(static_cast<Real>(200.0),
                                                   static_cast<Real>(0.5) * (cs.th[off + v] + cs.th[off1 + v]))) *
                                 (cs.th[off1 + v] - cs.th[off + v]) * inv_dz;
                 const Real ri = n2 / s2;
@@ -1019,7 +1014,7 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
     const int nz = pv.nz;
     const double dt_d = static_cast<double>(dt);
 
-    double dm_ml = 0.0, T_ml = 0.0, qv_ml = 0.0, z_ml = 0.0, p_ml = 0.0;
+    double dm_ml = 0.0, T_ml = 0.0, qv_ml = 0.0, z_ml = 0.0;
     int k_ml_top = 0;
     for (int k = 0; k < nz; ++k) {
         const int idx = k * kVec + v_off;
@@ -1030,11 +1025,10 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
         T_ml += dmk * static_cast<double>(cs.T[idx]);
         qv_ml += dmk * static_cast<double>(cs.qv[idx]);
         z_ml += dmk * zk;
-        p_ml += dmk * static_cast<double>(cs.p[idx]);
         k_ml_top = k;
     }
     if (dm_ml <= 0.0) return;
-    T_ml /= dm_ml; qv_ml /= dm_ml; z_ml /= dm_ml; p_ml /= dm_ml;
+    T_ml /= dm_ml; qv_ml /= dm_ml; z_ml /= dm_ml;
 
     constexpr double eps_u = 2.0e-4;
     double T_p = T_ml, qv_p = qv_ml, z_prev = z_ml;
@@ -1051,7 +1045,7 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
     for (int k = k_ml_top + 1; k < nz; ++k) {
         const int idx = k * kVec + v_off;
         const double zk = static_cast<double>(cs.z[idx]);
-        const double dz_step = Kokkos::max(1.0, zk - z_prev);
+        const double dz_step = wrf_max(1.0, zk - z_prev);
         z_prev = zk;
         const double Te = static_cast<double>(cs.T[idx]);
         const double qve = static_cast<double>(cs.qv[idx]);
@@ -1071,12 +1065,12 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
             if (k_lcl < 0) k_lcl = k;
             const double denom = 1.0 + (kLv_d * kLv_d * qvs_p) / (kCp_d * kRv_d * T_p * T_p);
             const double cond = (qv_p - qvs_p) / denom;
-            qv_p = Kokkos::max(0.0, qv_p - cond);
+            qv_p = wrf_max(0.0, qv_p - cond);
             T_p += (kLv_d / kCp_d) * cond;
         }
         const double Tpv = T_p * (1.0 + 0.61 * qv_p);
         const double Tev = Te * (1.0 + 0.61 * qve);
-        const double buoy = kG_d * (Tpv - Tev) / Kokkos::max(150.0, Tev);
+        const double buoy = kG_d * (Tpv - Tev) / wrf_max(150.0, Tev);
 
         if (k_lfc < 0) {
             if (buoy > 0.0 && k_lcl >= 0) {
@@ -1101,7 +1095,7 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
     if (!(w_max_2km > 0.015 || pblh > 0.7 * z_lcl)) return;
 
     const int k_mid = (k_lcl + k_el) / 2;
-    const double qvs_mid = Kokkos::max(1.0e-6, qsat_from_es_d(
+    const double qvs_mid = wrf_max(1.0e-6, qsat_from_es_d(
         static_cast<double>(cs.p[k_mid * kVec + v_off]),
         es_water_d(static_cast<double>(cs.T[k_mid * kVec + v_off]))));
     const double mid_subsat = clamp_d(1.0 - static_cast<double>(cs.qv[k_mid * kVec + v_off]) / qvs_mid, 0.0, 1.0);
@@ -1121,8 +1115,8 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
         } else {
             const double qvs_e = qsat_from_es_d(static_cast<double>(cs.p[idx]),
                                                 es_water_d(static_cast<double>(cs.T[idx])));
-            const double excess = Kokkos::max(0.0, qvk - 0.65 * qvs_e);
-            const double dqv = -Kokkos::min(0.4 * qvk, adjust_frac * excess);
+            const double excess = wrf_max(0.0, qvk - 0.65 * qvs_e);
+            const double dqv = -wrf_min(0.4 * qvk, adjust_frac * excess);
             if (dqv < 0.0) { cs.dq_cu[k] = dqv; updraft_cond_mass += (-dqv) * dmk; }
             const double wh = Kokkos::sin(kPi_d * static_cast<double>(k - k_lcl) / depth_k) * dmk;
             cs.w_heat[k] = wh;
@@ -1141,7 +1135,7 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
             const double qvk = static_cast<double>(cs.qv[idx]);
             const double qvs_k = qsat_from_es_d(static_cast<double>(cs.p[idx]),
                                                 es_water_d(static_cast<double>(cs.T[idx])));
-            const double dq_dd = Kokkos::min(dq_dd_req, Kokkos::max(0.0, qvs_k - qvk) * 0.5);
+            const double dq_dd = wrf_min(dq_dd_req, wrf_max(0.0, qvs_k - qvk) * 0.5);
             cs.dq_cu[k] += dq_dd;
             cs.dT_cu[k] -= (kLv_d / kCp_d) * dq_dd;
             dd_actual_mass += dq_dd * dmk;
@@ -1163,7 +1157,7 @@ KOKKOS_INLINE_FUNCTION void cumulus_col(
     const double inv_dt = 1.0 / dt_d;
     for (int k = 0; k <= k_el; ++k) {
         const int idx = k * kVec + v_off;
-        const double qvn = Kokkos::max(0.0, static_cast<double>(cs.qv[idx]) + cs.dq_cu[k]);
+        const double qvn = wrf_max(0.0, static_cast<double>(cs.qv[idx]) + cs.dq_cu[k]);
         const double dT_k = cs.dT_cu[k];
         const double dth_k = dT_k / static_cast<double>(cs.pi[idx]);
         const double th_n = static_cast<double>(cs.th[idx]) + dth_k;
@@ -1187,7 +1181,7 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
     ColStrip& cs, const PhysicsTuning& tune) noexcept {
     const int nz = pv.nz;
     const double dt_d = static_cast<double>(dt);
-    const double kNc = Kokkos::max(1.0e6, static_cast<double>(tune.mp_nc));
+    const double kNc = wrf_max(1.0e6, static_cast<double>(tune.mp_nc));
     const double kk_auto_coef = 1350.0 * Kokkos::pow(kNc * 1.0e-6, -1.79);
     constexpr double r0_mass = (4.0 / 3.0) * kPi_d * 1000.0 * (25.0e-6 * 25.0e-6 * 25.0e-6);
     constexpr double lv2_cprv = (kLv_d * kLv_d) / (kCp_d * kRv_d);
@@ -1195,17 +1189,17 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
 
     for (int k = 0; k < nz; ++k) {
         const int idx = k * kVec + v_off;
-        double qv = Kokkos::max(0.0, static_cast<double>(pv.qv(k, j, i)));
-        double qc = Kokkos::max(0.0, static_cast<double>(pv.qc(k, j, i)));
-        double qr = Kokkos::max(0.0, static_cast<double>(pv.qr(k, j, i)));
-        double qi = Kokkos::max(0.0, static_cast<double>(pv.qi(k, j, i)));
-        double qs = Kokkos::max(0.0, static_cast<double>(pv.qs(k, j, i)));
-        double qg = Kokkos::max(0.0, static_cast<double>(pv.qg(k, j, i)));
+        double qv = wrf_max(0.0, static_cast<double>(pv.qv(k, j, i)));
+        double qc = wrf_max(0.0, static_cast<double>(pv.qc(k, j, i)));
+        double qr = wrf_max(0.0, static_cast<double>(pv.qr(k, j, i)));
+        double qi = wrf_max(0.0, static_cast<double>(pv.qi(k, j, i)));
+        double qs = wrf_max(0.0, static_cast<double>(pv.qs(k, j, i)));
+        double qg = wrf_max(0.0, static_cast<double>(pv.qg(k, j, i)));
 
-        double nr = Kokkos::max(0.0, static_cast<double>(pv.nr(k, j, i)));
-        double ni = Kokkos::max(0.0, static_cast<double>(pv.ni(k, j, i)));
-        double ns = Kokkos::max(0.0, static_cast<double>(pv.ns(k, j, i)));
-        double ng = Kokkos::max(0.0, static_cast<double>(pv.ng(k, j, i)));
+        double nr = wrf_max(0.0, static_cast<double>(pv.nr(k, j, i)));
+        double ni = wrf_max(0.0, static_cast<double>(pv.ni(k, j, i)));
+        double ns = wrf_max(0.0, static_cast<double>(pv.ns(k, j, i)));
+        double ng = wrf_max(0.0, static_cast<double>(pv.ng(k, j, i)));
 
         enforce_psd_bounds(qr, nr, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3);
         enforce_psd_bounds(qi, ni, 500.0, 10.0e-6, 300.0e-6, 50.0e-6);
@@ -1215,7 +1209,7 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
         const double qc0 = qc, qr0 = qr, qi0 = qi, qs0 = qs, qg0 = qg;
         const double p_k = static_cast<double>(cs.p[idx]);
         const double pi_k = static_cast<double>(cs.pi[idx]);
-        const double rho_k = Kokkos::max(0.05, static_cast<double>(cs.rho[idx]));
+        const double rho_k = wrf_max(0.05, static_cast<double>(cs.rho[idx]));
         const double T_init = static_cast<double>(cs.T[idx]);
         double T_cur = T_init;
 
@@ -1249,10 +1243,10 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
             if (T_cur < 268.15) {
                 const double qvs_i = qsat_from_es_d(p_k, es_ice_d(T_cur));
                 if (qv > qvs_i) {
-                    const double n_coop = Kokkos::min(5.0e5, 5.0 * Kokkos::exp(0.304 * Kokkos::min(dT_sup, 40.0))) / rho_k;
+                    const double n_coop = wrf_min(5.0e5, 5.0 * Kokkos::exp(0.304 * wrf_min(dT_sup, 40.0))) / rho_k;
                     if (ni < n_coop) {
                         constexpr double m_nuc = kPi_d * 500.0 * (20.0e-6 * 20.0e-6 * 20.0e-6);
-                        const double dq_nuc = Kokkos::min(0.1 * (qv - qvs_i), (n_coop - ni) * m_nuc);
+                        const double dq_nuc = wrf_min(0.1 * (qv - qvs_i), (n_coop - ni) * m_nuc);
                         if (dq_nuc > 0.0) { qv -= dq_nuc; qi += dq_nuc; ni += dq_nuc / m_nuc; }
                     }
                 }
@@ -1260,17 +1254,17 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
             if (qc > 1.0e-12) {
                 const double berg = (qi > 1.0e-12) ? (2.0e-4 * dt_d) : 0.0;
                 const double het = 1.0 - Kokkos::exp(-5.0e-5 * dT_sup * dt_d);
-                const double dq_frz_c = clamp_d(qc * Kokkos::min(1.0, het + berg), 0.0, qc);
+                const double dq_frz_c = clamp_d(qc * wrf_min(1.0, het + berg), 0.0, qc);
                 if (dq_frz_c > 0.0) {
                     qc -= dq_frz_c; qi += dq_frz_c;
                     ni += dq_frz_c / (kPi_d * 500.0 * (30.0e-6 * 30.0e-6 * 30.0e-6));
                 }
             }
             if (qr > 1.0e-12) {
-                const double rate_frz_r = 1.0e-4 * (Kokkos::exp(0.35 * Kokkos::min(dT_sup, 40.0)) - 1.0);
+                const double rate_frz_r = 1.0e-4 * (Kokkos::exp(0.35 * wrf_min(dT_sup, 40.0)) - 1.0);
                 const double dq_frz_r = clamp_d(qr * (1.0 - Kokkos::exp(-rate_frz_r * dt_d)), 0.0, qr);
                 const double dn_frz_r = nr * (dq_frz_r / qr);
-                qr -= dq_frz_r; nr = Kokkos::max(0.0, nr - dn_frz_r);
+                qr -= dq_frz_r; nr = wrf_max(0.0, nr - dn_frz_r);
                 qg += dq_frz_r; ng += dn_frz_r;
             }
             if (qs > 1.0e-12 && qc > 1.0e-12) {
@@ -1290,26 +1284,26 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
             if (qs > 1.0e-12 && qr > 1.0e-12) {
                 const double dq_rcol_s = clamp_d(2.0 * qr * Kokkos::pow(qs, 0.8) * dt_d, 0.0, qr);
                 const double dn_rcol_s = nr * (dq_rcol_s / qr);
-                qr -= dq_rcol_s; nr = Kokkos::max(0.0, nr - dn_rcol_s);
+                qr -= dq_rcol_s; nr = wrf_max(0.0, nr - dn_rcol_s);
                 qg += dq_rcol_s; ng += dn_rcol_s;
             }
             if (qg > 1.0e-12 && qr > 1.0e-12) {
                 const double dq_rcol_g = clamp_d(1.5 * qr * Kokkos::pow(qg, 0.8) * dt_d, 0.0, qr);
                 const double dn_rcol_g = nr * (dq_rcol_g / qr);
-                qr -= dq_rcol_g; nr = Kokkos::max(0.0, nr - dn_rcol_g);
+                qr -= dq_rcol_g; nr = wrf_max(0.0, nr - dn_rcol_g);
                 qg += dq_rcol_g;
             }
             if (qi > 1.0e-4) {
                 const double dq_iauto = clamp_d(1.0e-3 * (qi - 1.0e-4) * dt_d, 0.0, qi);
                 const double frac_i = dq_iauto / qi;
                 const double dn_iauto = ni * frac_i * 0.5;
-                qi -= dq_iauto; ni = Kokkos::max(0.0, ni * (1.0 - frac_i));
+                qi -= dq_iauto; ni = wrf_max(0.0, ni * (1.0 - frac_i));
                 qs += dq_iauto; ns += dn_iauto;
             }
             if (qs > 1.0e-12 && qi > 1.0e-12) {
                 const double dq_icol_s = clamp_d(qi * Kokkos::pow(qs, 0.8) * dt_d, 0.0, qi);
                 const double dn_icol_s = ni * (dq_icol_s / qi);
-                qi -= dq_icol_s; ni = Kokkos::max(0.0, ni - dn_icol_s);
+                qi -= dq_icol_s; ni = wrf_max(0.0, ni - dn_icol_s);
                 qs += dq_icol_s;
             }
             T_cur = T_init + (kLv_d * ((qc + qr) - (qc0 + qr0)) +
@@ -1318,19 +1312,19 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
             double rem_mlt = kCp_d * (T_cur - kTFreeze_d) / kLf_d;
             const double dT_warm = T_cur - kTFreeze_d;
             if (qi > 1.0e-12 && rem_mlt > 0.0) {
-                const double dq = Kokkos::min(Kokkos::min(qi, qi * Kokkos::min(1.0, 0.05 * dT_warm * dt_d)), rem_mlt);
+                const double dq = wrf_min(wrf_min(qi, qi * wrf_min(1.0, 0.05 * dT_warm * dt_d)), rem_mlt);
                 const double frac = dq / qi;
-                qi -= dq; ni = Kokkos::max(0.0, ni * (1.0 - frac)); qc += dq; rem_mlt -= dq;
+                qi -= dq; ni = wrf_max(0.0, ni * (1.0 - frac)); qc += dq; rem_mlt -= dq;
             }
             if (qs > 1.0e-12 && rem_mlt > 0.0) {
-                const double dq = Kokkos::min(Kokkos::min(qs, qs * Kokkos::min(1.0, 0.004 * dT_warm * dt_d)), rem_mlt);
+                const double dq = wrf_min(wrf_min(qs, qs * wrf_min(1.0, 0.004 * dT_warm * dt_d)), rem_mlt);
                 const double dn = ns * (dq / qs);
-                qs -= dq; ns = Kokkos::max(0.0, ns - dn); qr += dq; nr += dn; rem_mlt -= dq;
+                qs -= dq; ns = wrf_max(0.0, ns - dn); qr += dq; nr += dn; rem_mlt -= dq;
             }
             if (qg > 1.0e-12 && rem_mlt > 0.0) {
-                const double dq = Kokkos::min(Kokkos::min(qg, qg * Kokkos::min(1.0, 0.003 * dT_warm * dt_d)), rem_mlt);
+                const double dq = wrf_min(wrf_min(qg, qg * wrf_min(1.0, 0.003 * dT_warm * dt_d)), rem_mlt);
                 const double dn = ng * (dq / qg);
-                qg -= dq; ng = Kokkos::max(0.0, ng - dn); qr += dq; nr += dn; rem_mlt -= dq;
+                qg -= dq; ng = wrf_max(0.0, ng - dn); qr += dq; nr += dn; rem_mlt -= dq;
             }
             T_cur = T_init + (kLv_d * ((qc + qr) - (qc0 + qr0)) +
                               kLs_d * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_d;
@@ -1342,13 +1336,13 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
             if (qv < qvs_w) {
                 const double S = qv / qvs_w - 1.0;
                 const double t_ratio = T_cur / 273.15;
-                const double p_ratio = 101325.0 / Kokkos::max(100.0, p_k);
+                const double p_ratio = 101325.0 / wrf_max(100.0, p_k);
                 constexpr double K_a = 0.024;
                 const double D_v = 2.11e-5 * Kokkos::pow(t_ratio, 1.94) * p_ratio;
                 const double nu_a = 1.328e-5 * Kokkos::pow(t_ratio, 1.75) * p_ratio;
                 const double Sc = nu_a / D_v;
                 const double AB = (kLv_d * kLv_d) / (K_a * kRv_d * T_cur * T_cur) +
-                                  1.0 / Kokkos::max(1.0e-12, rho_k * qvs_w * D_v);
+                                  1.0 / wrf_max(1.0e-12, rho_k * qvs_w * D_v);
                 const double lam_r = compute_lambda_exp(qr, nr, 1000.0, 50.0e-6, 3.5e-3);
                 const double N_0r = rho_k * nr * lam_r;
                 const double rho_fac = Kokkos::sqrt(1.2 / rho_k);
@@ -1356,13 +1350,13 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
                     (0.78 / (lam_r * lam_r) +
                      0.31 * Kokkos::cbrt(Sc) * Kokkos::sqrt(841.99667 * rho_fac / nu_a) * 1.827355 /
                          Kokkos::pow(lam_r, 2.9));
-                const double dq_wb = Kokkos::max(0.0, qvs_w - qv) * 0.9 / (1.0 + lv2_cprv * qvs_w / (T_cur * T_cur));
-                const double dq_evap_r = Kokkos::min(
-                    Kokkos::min(qr, dq_wb),
+                const double dq_wb = wrf_max(0.0, qvs_w - qv) * 0.9 / (1.0 + lv2_cprv * qvs_w / (T_cur * T_cur));
+                const double dq_evap_r = wrf_min(
+                    wrf_min(qr, dq_wb),
                     (-S) * f_v / (rho_k * AB) * dt_d * static_cast<double>(tune.evap_scale));
                 if (dq_evap_r > 0.0) {
                     const double dn_evap_r = nr * (dq_evap_r / qr);
-                    qr -= dq_evap_r; nr = Kokkos::max(0.0, nr - dn_evap_r);
+                    qr -= dq_evap_r; nr = wrf_max(0.0, nr - dn_evap_r);
                     qv += dq_evap_r; T_cur -= (kLv_d / kCp_d) * dq_evap_r;
                 }
             }
@@ -1374,21 +1368,21 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
                 const double denom_i = 1.0 + ls2_cprv * qvs_i / (T_cur * T_cur);
                 if (qs > 1.0e-12) {
                     const double s_def_i = qvs_i - qv;
-                    const double dq = Kokkos::min(Kokkos::min(qs, 5.0e-4 * s_def_i * Kokkos::pow(qs, 0.525) * dt_d),
+                    const double dq = wrf_min(wrf_min(qs, 5.0e-4 * s_def_i * Kokkos::pow(qs, 0.525) * dt_d),
                                                   0.5 * s_def_i / denom_i);
                     if (dq > 0.0) {
                         const double frac = dq / qs;
-                        qs -= dq; ns = Kokkos::max(0.0, ns * (1.0 - frac));
+                        qs -= dq; ns = wrf_max(0.0, ns * (1.0 - frac));
                         qv += dq; T_cur -= (kLs_d / kCp_d) * dq;
                     }
                 }
                 if (qg > 1.0e-12 && qv < qvs_i) {
                     const double s_def_i = qvs_i - qv;
-                    const double dq = Kokkos::min(Kokkos::min(qg, 3.0e-4 * s_def_i * Kokkos::pow(qg, 0.525) * dt_d),
+                    const double dq = wrf_min(wrf_min(qg, 3.0e-4 * s_def_i * Kokkos::pow(qg, 0.525) * dt_d),
                                                   0.5 * s_def_i / denom_i);
                     if (dq > 0.0) {
                         const double frac = dq / qg;
-                        qg -= dq; ng = Kokkos::max(0.0, ng * (1.0 - frac));
+                        qg -= dq; ng = wrf_max(0.0, ng * (1.0 - frac));
                         qv += dq; T_cur -= (kLs_d / kCp_d) * dq;
                     }
                 }
@@ -1406,16 +1400,16 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
             const double dqvs_dT = L_eff * qvs / (kRv_d * T_cur * T_cur);
             const double delta = (qv - qvs) / (1.0 + (L_eff / kCp_d) * dqvs_dT);
             if (delta > 0.0) {
-                const double cond = Kokkos::min(delta, qv);
+                const double cond = wrf_min(delta, qv);
                 const double d_qc = f_liq * cond;
                 const double d_qi = cond - d_qc;
                 qv -= cond; qc += d_qc; qi += d_qi;
                 T_cur += (kLv_d * d_qc + kLs_d * d_qi) / kCp_d;
             } else if (delta < 0.0 && (qc > 0.0 || qi > 0.0)) {
-                const double evap = Kokkos::min(-delta, qc + qi);
-                const double d_qc = Kokkos::min(evap, qc);
-                const double d_qi = Kokkos::min(evap - d_qc, qi);
-                if (d_qi > 0.0 && qi > 0.0) ni = Kokkos::max(0.0, ni * (1.0 - d_qi / qi));
+                const double evap = wrf_min(-delta, qc + qi);
+                const double d_qc = wrf_min(evap, qc);
+                const double d_qi = wrf_min(evap - d_qc, qi);
+                if (d_qi > 0.0 && qi > 0.0) ni = wrf_max(0.0, ni * (1.0 - d_qi / qi));
                 qc -= d_qc; qi -= d_qi; qv += (d_qc + d_qi);
                 T_cur -= (kLv_d * d_qc + kLs_d * d_qi) / kCp_d;
             }
@@ -1545,7 +1539,7 @@ KOKKOS_INLINE_FUNCTION void pbl_u_strip(
             WRF_IVDEP
             for (int v = 0; v < nv; ++v) {
                 cs.th[off + v] = ur[v];
-                cs.dm[off + v] = Kokkos::max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
+                cs.dm[off + v] = wrf_max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
                 Real rk = static_cast<Real>(0.5) * (rr_l[v] + rr_r[v]);
                 if (rk <= static_cast<Real>(1e-4)) rk = kR1;
                 cs.rho[off + v] = rk;
@@ -1555,7 +1549,7 @@ KOKKOS_INLINE_FUNCTION void pbl_u_strip(
             for (int v = 0; v < nv; ++v) {
                 const int il = il_a[v], ir = ir_a[v];
                 cs.th[off + v] = ur[v];
-                cs.dm[off + v] = Kokkos::max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
+                cs.dm[off + v] = wrf_max(static_cast<Real>(1e-6), (c1 * mut_u[v] + c2) * dnw_g);
                 Real rk = static_cast<Real>(0.5) * (pv.rho(k, j, il) + pv.rho(k, j, ir));
                 if (rk <= static_cast<Real>(1e-4)) rk = kR1;
                 cs.rho[off + v] = rk;
@@ -1564,7 +1558,7 @@ KOKKOS_INLINE_FUNCTION void pbl_u_strip(
         }
     }
     for (int v = 0; v < nv; ++v) {
-        const Real ws = Kokkos::max(kR1, sqrt_r(cs.th[v] * cs.th[v] + v_at_u[v] * v_at_u[v]));
+        const Real ws = wrf_max(kR1, sqrt_r(cs.th[v] * cs.th[v] + v_at_u[v] * v_at_u[v]));
         g_sfc[v] = cs.rho[v] * ust_u[v] * ust_u[v] / ws;
     }
     for (int k = 0; k < nz - 1; ++k) {
@@ -1574,13 +1568,13 @@ KOKKOS_INLINE_FUNCTION void pbl_u_strip(
             const Real* __restrict__ km_r = &pv.km_buf(k, j, i0);
             WRF_IVDEP
             for (int v = 0; v < nv; ++v) {
-                const Real dz_half = Kokkos::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
+                const Real dz_half = wrf_max(kR1, cs.z[off1 + v] - cs.z[off + v]);
                 const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
                 cs.gm[off + v] = rho_half * static_cast<Real>(0.5) * (km_l[v] + km_r[v]) / dz_half;
             }
         } else {
             for (int v = 0; v < nv; ++v) {
-                const Real dz_half = Kokkos::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
+                const Real dz_half = wrf_max(kR1, cs.z[off1 + v] - cs.z[off + v]);
                 const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
                 const Real km = static_cast<Real>(0.5) * (pv.km_buf(k, j, il_a[v]) + pv.km_buf(k, j, ir_a[v]));
                 cs.gm[off + v] = rho_half * km / dz_half;
@@ -1626,7 +1620,7 @@ KOKKOS_INLINE_FUNCTION void pbl_v_strip(
         WRF_IVDEP
         for (int v = 0; v < nv; ++v) {
             cs.th[off + v] = vr[v];
-            cs.dm[off + v] = Kokkos::max(static_cast<Real>(1e-6), (c1 * mut_v[v] + c2) * dnw_g);
+            cs.dm[off + v] = wrf_max(static_cast<Real>(1e-6), (c1 * mut_v[v] + c2) * dnw_g);
             Real rk = static_cast<Real>(0.5) * (rs[v] + rn[v]);
             if (rk <= static_cast<Real>(1e-4)) rk = kR1;
             cs.rho[off + v] = rk;
@@ -1634,7 +1628,7 @@ KOKKOS_INLINE_FUNCTION void pbl_v_strip(
         }
     }
     for (int v = 0; v < nv; ++v) {
-        const Real ws = Kokkos::max(kR1, sqrt_r(u_at_v[v] * u_at_v[v] + cs.th[v] * cs.th[v]));
+        const Real ws = wrf_max(kR1, sqrt_r(u_at_v[v] * u_at_v[v] + cs.th[v] * cs.th[v]));
         g_sfc[v] = cs.rho[v] * ust_v[v] * ust_v[v] / ws;
     }
     for (int k = 0; k < nz - 1; ++k) {
@@ -1643,7 +1637,7 @@ KOKKOS_INLINE_FUNCTION void pbl_v_strip(
         const Real* __restrict__ kmn = &pv.km_buf(k, jn, i0);
         WRF_IVDEP
         for (int v = 0; v < nv; ++v) {
-            const Real dz_half = Kokkos::max(kR1, cs.z[off1 + v] - cs.z[off + v]);
+            const Real dz_half = wrf_max(kR1, cs.z[off1 + v] - cs.z[off + v]);
             const Real rho_half = static_cast<Real>(0.5) * (cs.rho[off + v] + cs.rho[off1 + v]);
             cs.gm[off + v] = rho_half * static_cast<Real>(0.5) * (kms[v] + kmn[v]) / dz_half;
         }
@@ -1689,20 +1683,20 @@ KOKKOS_INLINE_FUNCTION void surface_diag_col(
     const Real k_B = is_water ? kR0
                               : clamp_r(static_cast<Real>(0.1) * kVonKarman * sqrt_r(ust * z0 / nu_air),
                                         static_cast<Real>(0.2), static_cast<Real>(2.0));
-    const Real z0h = Kokkos::max(static_cast<Real>(1.0e-5), z0 * exp_r(-k_B));
+    const Real z0h = wrf_max(static_cast<Real>(1.0e-5), z0 * exp_r(-k_B));
     const Real tsk = clamp_r(pv.tsk(j, i), static_cast<Real>(180.0), static_cast<Real>(350.0));
 
     pv.psfc(j, i) = clamp_r(p_0 * exp_r(kG * z_1_p / (kRd * Tv_0)),
                             static_cast<Real>(30000.0), static_cast<Real>(115000.0));
     const Real phi_u = (tsk > T_0)
-                           ? Kokkos::min(static_cast<Real>(2.5), tune.phiu_scale * sqrt_r(tsk - T_0))
+                           ? wrf_min(static_cast<Real>(2.5), tune.phiu_scale * sqrt_r(tsk - T_0))
                            : kR0;
     const Real w_2m = clamp_r((log_r(static_cast<Real>(2.0) / z0h + kR1) + phi_u) /
                                   (log_r(z_1 / z0h + kR1) + phi_u),
                               static_cast<Real>(0.15), static_cast<Real>(0.93));
     pv.t2(j, i) = tsk + w_2m * (T_0 - tsk);
     const Real f_10m = clamp_r(log_r(static_cast<Real>(10.0) / z0 + kR1) /
-                                   log_r(Kokkos::max(static_cast<Real>(10.5), z_1) / z0 + kR1),
+                                   log_r(wrf_max(static_cast<Real>(10.5), z_1) / z0 + kR1),
                                static_cast<Real>(0.3), kR1);
     pv.u10(j, i) = static_cast<Real>(0.5) * (pv.u(0, j, i) + pv.u(0, j, i + 1)) * f_10m;
     pv.v10(j, i) = static_cast<Real>(0.5) * (pv.v(0, j, i) + pv.v(0, j + 1, i)) * f_10m;
@@ -1710,6 +1704,7 @@ KOKKOS_INLINE_FUNCTION void surface_diag_col(
 
 void copy_uv0_to_ws(PhysViews& pv) {
     const int ny = pv.ny, nx = pv.nx;
+#if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
     if constexpr (kIsHostExec) {
         Kokkos::parallel_for("phys_copy_uv0", Kokkos::RangePolicy<ExecSpace>(0, ny + 1), KOKKOS_LAMBDA(int j) {
             if (j < ny) {
@@ -1723,14 +1718,15 @@ void copy_uv0_to_ws(PhysViews& pv) {
             WRF_IVDEP
             for (int i = 0; i < nx; ++i) vo[i] = vr[i];
         });
-    } else {
-        parallel_for_2d("phys_copy_u0", 0, ny, 0, nx + 1, KOKKOS_LAMBDA(int j, int i) {
-            pv.u0_buf(j, i) = pv.u(0, j, i);
-        });
-        parallel_for_2d("phys_copy_v0", 0, ny + 1, 0, nx, KOKKOS_LAMBDA(int j, int i) {
-            pv.v0_buf(j, i) = pv.v(0, j, i);
-        });
+        return;
     }
+#endif
+    parallel_for_2d("phys_copy_u0", 0, ny, 0, nx + 1, KOKKOS_LAMBDA(int j, int i) {
+        pv.u0_buf(j, i) = pv.u(0, j, i);
+    });
+    parallel_for_2d("phys_copy_v0", 0, ny + 1, 0, nx, KOKKOS_LAMBDA(int j, int i) {
+        pv.v0_buf(j, i) = pv.v(0, j, i);
+    });
 }
 
 void zero_cu_tends(PhysViews& pv) {
@@ -1820,10 +1816,10 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
             const Real Tk = clamp_r((pv.t(k, j, i) + kTBase) * pi_k,
                                     static_cast<Real>(150.0), static_cast<Real>(360.0));
             const Real dm_k = cell_dm_v(pv, k, mut_ij);
-            const Real qv_k = Kokkos::max(kR0, pv.qv(k, j, i));
-            const Real qc_k = Kokkos::max(kR0, pv.qc(k, j, i));
-            const Real qi_k = Kokkos::max(kR0, pv.qi(k, j, i));
-            const Real qs_k = Kokkos::max(kR0, pv.qs(k, j, i));
+            const Real qv_k = wrf_max(kR0, pv.qv(k, j, i));
+            const Real qc_k = wrf_max(kR0, pv.qc(k, j, i));
+            const Real qi_k = wrf_max(kR0, pv.qi(k, j, i));
+            const Real qs_k = wrf_max(kR0, pv.qs(k, j, i));
             const Real qice_k = qi_k + qs_k;
             const Real dp_p0 = (dm_k * kG) * kInvP0;
             const Real t2 = Tk * Tk;
@@ -1847,13 +1843,13 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
 
         Real swdown_tot = kR0;
         if (cos_z > kR0) {
-            const Real mu0 = Kokkos::max(static_cast<Real>(0.08), cos_z);
+            const Real mu0 = wrf_max(static_cast<Real>(0.08), cos_z);
             const Real inv_mu0 = kR1 / mu0;
             const Real s_toa = s0_ecc * cos_z;
             for (int b = 0; b < 4; ++b) {
                 const Real om_c = kSwOmegaC[b];
                 const Real de_scale = kR1 - om_c * kSwG2;
-                const Real om_de = ((kR1 - kSwG2) * om_c) / Kokkos::max(static_cast<Real>(1e-6), de_scale);
+                const Real om_de = ((kR1 - kSwG2) * om_c) / wrf_max(static_cast<Real>(1e-6), de_scale);
                 const Real g_de = kSwGc / (kR1 + kSwGc);
                 const Real scat_fac = static_cast<Real>(0.75) * (kR1 - g_de) * inv_mu0;
                 const Real abs_c_fac = kR1 - om_de;
@@ -1871,7 +1867,7 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
                     const Real tau_c_de = de_scale * w_tau_cld_sw[k];
                     const Real tau_abs_tot = tau_abs_gas + abs_c_fac * tau_c_de;
                     w_tau_abs_sw[k] = tau_abs_tot;
-                    const Real trans_abs = exp_r(-Kokkos::min(tau_abs_tot * inv_mu0, static_cast<Real>(12.0)));
+                    const Real trans_abs = exp_r(-wrf_min(tau_abs_tot * inv_mu0, static_cast<Real>(12.0)));
                     w_sw_abs[k] += f_clear * (kR1 / (kR1 + tau_bs_cum)) * (kR1 - trans_abs);
                     f_clear *= trans_abs;
                     tau_bs_cum += ray_bs_fac * dp_p0 + scat_fac * tau_c_de;
@@ -1880,7 +1876,7 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
                 swdown_tot += f_sfc_dn;
                 Real f_up = albedo * f_sfc_dn;
                 for (int k = 0; k < nz; ++k) {
-                    const Real tr_up = exp_r(-Kokkos::min(kDiff * w_tau_abs_sw[k], static_cast<Real>(12.0)));
+                    const Real tr_up = exp_r(-wrf_min(kDiff * w_tau_abs_sw[k], static_cast<Real>(12.0)));
                     w_sw_abs[k] += f_up * (kR1 - tr_up);
                     f_up *= tr_up;
                 }
@@ -1891,7 +1887,7 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
         } else {
             for (int k = 0; k < nz; ++k) pv.sw_tend(k, j, i) = kR0;
         }
-        pv.swdown(j, i) = Kokkos::max(kR0, swdown_tot);
+        pv.swdown(j, i) = wrf_max(kR0, swdown_tot);
 
         const Real tsk = clamp_r(pv.tsk(j, i), static_cast<Real>(180.0), static_cast<Real>(350.0));
         const Real emiss_sfc = clamp_r(pv.emiss(j, i), static_cast<Real>(0.8), kR1);
@@ -1911,7 +1907,7 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
                 else if (b == 4) tau_gas = static_cast<Real>(15.0) * wvp;
                 else tau_gas = static_cast<Real>(0.25) * wvp + static_cast<Real>(0.15) * dp_p0;
                 const Real tau_eff = kDiff * (tau_gas + w_tau_cld_lw[k]);
-                w_eps[k] = kR1 - exp_r(-Kokkos::min(tau_eff, static_cast<Real>(25.0)));
+                w_eps[k] = kR1 - exp_r(-wrf_min(tau_eff, static_cast<Real>(25.0)));
             }
             w_fup[0] = wb * bb_sfc;
             for (int k = 0; k < nz; ++k) {
@@ -1926,7 +1922,7 @@ void step_radiation(DomainState& s, Real /*dt_rad*/, double sim_time_s, int juli
                 w_lw_net[k] += (w_fup[k] - w_fup[k + 1]) + (w_fdn[k + 1] - w_fdn[k]);
             }
         }
-        pv.glw(j, i) = Kokkos::max(kR0, glw_tot);
+        pv.glw(j, i) = wrf_max(kR0, glw_tot);
         for (int k = 0; k < nz; ++k) {
             pv.lw_tend(k, j, i) = clamp_r(w_lw_net[k] / (kCp * w_dm[k]), lw_cool_cap, lw_heat_cap);
         }
@@ -1952,7 +1948,7 @@ void step_surface_and_soil(DomainState& s, Real dt) {
         const Real pi_0 = fast_exner(p_0);
         const Real theta_a = pv.t(0, j, i) + kTBase;
         const Real T_a = theta_a * pi_0;
-        const Real qv_a = Kokkos::max(kR0, pv.qv(0, j, i));
+        const Real qv_a = wrf_max(kR0, pv.qv(0, j, i));
         const Real rho_0 = cell_rho_v(pv, 0, j, i, p_0, T_a, qv_a);
         const Real z_1_raw = pv.z(0, j, i) - pv.hgt(j, i);
         const Real u_0 = static_cast<Real>(0.5) * (pv.u(0, j, i) + pv.u(0, j, i + 1));
@@ -2110,18 +2106,19 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
             if (d_rain <= kR0) continue;
             const Real f_veg = clamp_r(pv.vegfra(j, i) * static_cast<Real>(0.01),
                                        kR0, static_cast<Real>(0.95));
-            const Real lai_eff = (f_veg > kR0) ? Kokkos::max(static_cast<Real>(0.2), pv.lai(j, i)) : kR0;
-            const Real canwat_max = Kokkos::max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
+            const Real lai_eff = (f_veg > kR0) ? wrf_max(static_cast<Real>(0.2), pv.lai(j, i)) : kR0;
+            const Real canwat_max = wrf_max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
             const Real cw_old = clamp_r(pv.canwat(j, i), kR0, static_cast<Real>(2.0));
-            const Real cw_add = Kokkos::min(f_veg * d_rain, Kokkos::max(kR0, canwat_max - cw_old));
+            const Real cw_add = wrf_min(f_veg * d_rain, wrf_max(kR0, canwat_max - cw_old));
             pv.canwat(j, i) = cw_old + cw_add;
-            const Real infil = Kokkos::max(kR0, d_rain - cw_add);
+            const Real infil = wrf_max(kR0, d_rain - cw_add);
             const SoilProps soil = get_soil_props(pv.isltyp(j, i));
-            pv.smois(0, j, i) = Kokkos::min(soil.smcmax, pv.smois(0, j, i) + infil / (kRhoW * dz_soil[0]));
+            pv.smois(0, j, i) = wrf_min(soil.smcmax, pv.smois(0, j, i) + infil / (kRhoW * dz_soil[0]));
         }
     });
 
     const int n_strips_u = (nx + 1 + kVec - 1) / kVec;
+#if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
     if constexpr (kIsHostExec) {
         const int u_tasks = ny * n_strips_u;
         const int v_tasks = (ny + 1) * n_strips_m;
@@ -2157,6 +2154,20 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
             pbl_v_strip(pv, dt, j, i0, nv, cs);
         });
     }
+#else
+    parallel_for_2d("phys_pbl_u", 0, ny, 0, n_strips_u, KOKKOS_LAMBDA(int j, int strip) {
+        const int i0 = strip * kVec;
+        const int nv = (i0 + kVec <= nx + 1) ? kVec : ((nx + 1) - i0);
+        ColStrip cs;
+        pbl_u_strip(pv, dt, j, i0, nv, cs);
+    });
+    parallel_for_2d("phys_pbl_v", 0, ny + 1, 0, n_strips_m, KOKKOS_LAMBDA(int j, int strip) {
+        const int i0 = strip * kVec;
+        const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
+        ColStrip cs;
+        pbl_v_strip(pv, dt, j, i0, nv, cs);
+    });
+#endif
     parallel_for_2d("phys_sfc_diag", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
         surface_diag_col(pv, j, i, tune);
     });

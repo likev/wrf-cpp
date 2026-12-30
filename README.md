@@ -1,8 +1,12 @@
 # wrf-cpp
 
-A standalone **C++20 + OpenMP** rewrite of the **WRF-ARW** non-hydrostatic convective weather model focused on **300 × 300 km local convective rainstorm forecasting** (nested `9 km → 3 km`). It reads real WRF preprocessing files (`wrfinput_d01`, `wrfinput_d02`, `wrfbdy_d01`) directly and writes classic NetCDF-3 (`NC_64BIT_OFFSET`) `wrfout` files.
+A standalone **C++20 + Kokkos 5.3.0** (single-source **OpenMP CPU + CUDA GPU**) rewrite of the **WRF-ARW** non-hydrostatic convective weather model focused on **300 × 300 km local convective rainstorm forecasting** (nested `9 km → 3 km`). It reads real WRF preprocessing files (`wrfinput_d01`, `wrfinput_d02`, `wrfbdy_d01`) directly and writes classic NetCDF-3 (`NC_64BIT_OFFSET`) `wrfout` files.
 
-On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` **`v7`** runs a full **24-hour real-data nested forecast** in **`13.60 min` (`816.27 s`, `105.85×` real-time, `5.21×` faster than Fortran WRF `v4.8.1`!)** with `Clang 18 + lld + LTO` at `dt=60/20 s` (**`1.81×` faster than `v6.3 exp04`**, **`16.2×` less RAM**), or **`14.94 min` (`4.74×` vs WRF)** at standard WRF `6×dx` `dt=54/18 s`, or **`20.23 min` (`3.50×` vs WRF)** at strict same-step `dt=36/12 s` with `GCC-LTO`! Compared against `v6.3 exp04` (`24.68 min`, `2.87×` vs WRF), `v7` `dt=60/20` triggers earlier/broader `d02` convection (`21:45Z`, `2.01% >1 mm`, **`53.3 mm` `3×3` avg** vs MRMS 3 km `64.8 mm`, **`7` cells / `159.7 km` propagation**, **`-3.90 °C` cold pool**, **`+21.26 m/s` updraft**, `21Z p95 T2 36.0 °C`). With streamlined `v5b_lto` physics it runs in `18.57 min` (`77.53×` real-time, `3.81×` faster, `19.7×` less RAM). Compiles **`57×–75×` faster (`15.5–20.5 s` vs `19m 27s`)**.
+On branch **`feat/kokkos`**, the exact same single-source Kokkos `5.3.0` codebase runs a full **24-hour real-data nested forecast** (`dt=60/20 s, radt=12 min`, `float32`, strict IEEE math, full NetCDF I/O) in:
+- **`3.31 min` (`198.62 s`, `435.0×` real-time, `21.40×` faster than Fortran WRF `v4.8.1`)** on a single **Tesla T4 GPU** (CUDA 13.0, **`1,089 MiB` VRAM** / `7.1%` used, `503.87 MiB` host HWM, unoptimized first pass!)
+- **`10.97 min` (`657.96 s`, `131.3×` real-time, `6.46×` faster than WRF)** on **AMD EPYC 7B12** (4c/8t, GCC 13.3 + LTO, **`380.40 MiB` HWM**, `-6.5%` to `-9.4%` faster than Kokkos `4.5.01` in controlled interleaved 1 h A/B)
+
+On `main` (`v0.1.4`, OpenMP `v7`), `wrf_cpp` runs in **`13.60 min` (`816.27 s`, `105.85×` RT, `5.21×` vs WRF)** with `Clang 18 + lld + LTO` at `dt=60/20 s`, **`14.94 min` (`4.74×` vs WRF)** at standard WRF `6×dx` `dt=54/18 s`, or **`20.23 min` (`3.50×` vs WRF)** at strict same-step `dt=36/12 s` with `GCC-LTO`. Compiles **`57×–75×` faster (`15.5–20.5 s` vs `19m 27s`)** on CPU.
 
 ---
 
@@ -10,17 +14,16 @@ On the same CPU class (**AMD EPYC 7B12**, 4c/8t, 50 GiB RAM), `wrf_cpp` **`v7`**
 
 Tested on the exact same Oklahoma convective case (`2026-07-15_00:00:00` → `2026-07-16_00:00:00`; `d01` 9 km: `99×99×44`, `d02` 3 km: `102×102×44`; `history_interval=60, 15 min`; zero NaN/Inf/CFL errors):
 
-| Metric | Fortran WRF `v4.8.1` (`-np 8`) | `v5b_lto` (EPYC, 8t) | `v6.3 exp04` (`36/12`, GCC) | `v7 samedt` (`36/12`, GCC) | `v7 wrfdt` (`54/18`, Clang) | **`v7 fast` (`60/20`, Clang)** |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **24h Wall time** | `4,250.66 s` (`70.84 m`) | `1,114.46 s` (`18.57 m`) | `1,480.68 s` (`24.68 m`) | **`1,213.69 s` (`20.23 m`)** | **`896.23 s` (`14.94 m`)** | **`816.27 s` (`13.60 m`)** |
-| **Real-time speedup** | `20.33×` | `77.53×` | `58.35×` | **`71.19×`** | **`96.40×`** | **`105.85×`** |
-| **vs WRF *(same CPU)*** | `1.00×` | `3.81×` | `2.87×` | **`3.50×`** | **`4.74×`** | **`5.21×`** |
-| **`Mcell-s` eq. *(exec.)*** | `1.0189` | `3.8862` | `2.9250` | **`3.5684`** (`3.5684`) | **`4.8325`** (`3.2216`) | **`5.3058`** (`3.1835`) |
-| **Peak RSS memory** | `6,150.3 MiB` | `312.9 MiB` | `376.2 MiB` | **`379.6 MiB`** | **`380.7 MiB`** | **`380.5 MiB`** (`16.2×` less) |
-| **`d02` pk / `3×3` rain** | `83.8` / — *(MRMS `80/65`)* | `430.0` / — *(stat.)* | `86.1` / `35.5 mm` | `146.4` / `74.0 mm` | `179.9` / `97.1 mm` | **`142.7` / `53.3 mm`** |
-| **`d02` `>1 mm` / `W` max** | `18.0%` / `+19.3 m/s` | `18.6%` / `+11.4 m/s` | `0.21%` / `+18.55 m/s` | `2.31%` / `+28.90 m/s` | `3.65%` / `+24.97 m/s` | **`2.01%` / `+21.26 m/s`** |
-| **`d02` `T2` min / `21Z p95`** | `17.2 / 35.9 °C` *(ASOS `19.4/35.0`)* | `19.3 / 41.1 °C max` | `19.1 / 35.8 °C` | `19.2 / 35.9 °C` | `19.3 / 36.0 °C` | **`19.2 / 36.0 °C`** |
-| **`d01` `>1 mm` / peak 1h** | `22.3%` / `3.45 mm` | `97.4%` / `36.23 mm` | `22.8%` / `3.32 mm` | `23.4%` / `3.56 mm` | `23.5%` / `3.96 mm` | **`23.3%` / `3.85 mm`** |
+| Metric | Fortran WRF `v4.8.1` (`-np 8`) | `v7 fast` OpenMP (`60/20`, Clang) | Kokkos `4.5.01` CPU (`60/20`, GCC) | **Kokkos `5.3.0` CPU (`60/20`, GCC)** | **Kokkos `5.3.0` Tesla T4 (`60/20`, CUDA)** |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **24h Wall time** | `4,250.66 s` (`70.84 m`) | `816.27 s` (`13.60 m`) | `927.48 s` (`15.46 m`) | **`657.96 s` (`10.97 m`)** | **`198.62 s` (`3.31 m`)** |
+| **Real-time speedup** | `20.33×` | `105.85×` | `93.16×` | **`131.31×`** | **`434.99×`** |
+| **vs WRF** | `1.00×` | `5.21×` | `4.58×` | **`6.46×`** | **`21.40×`** |
+| **Peak memory** | `6,150.3 MiB` RSS | `380.5 MiB` RSS | `373.0 MiB` HWM | `380.4 MiB` HWM | **`1,089 MiB` VRAM** (`7.1%`) / `503.9 MiB` HWM |
+| **`d02` max rain / `>1 mm`** | `83.8 mm` / `18.0%` | `142.7 mm` / `2.01%` | `143.0 mm` / `2.01%` | `143.0 mm` / `2.01%` | `140.7 mm` / `2.01%` |
+| **`d02` `W` min / max** | `-8.1 / +19.3 m/s` | `-4.10 / +21.26 m/s` | `-4.08 / +21.26 m/s` | `-4.07 / +21.29 m/s` | `-4.10 / +20.85 m/s` |
+| **`d02` `T2` min / `21Z p95`** | `17.2 / 35.9 °C` *(ASOS `19.4/35.0`)* | `19.2 / 36.0 °C` | `19.2 / 36.0 °C` | `19.2 / 35.8 °C` | `19.2 / 35.8 °C` |
+| **`d01` `>1 mm`** | `22.3%` | `23.3%` | `23.3%` | `23.3%` | `23.4%` |
 
 *(Clean compile time: WRF `19m 26.76s` / `57.09 MB` exe vs `wrf_cpp` `15.5 s` Clang-LTO / `~18.6–20.5 s` GCC-LTO / `~0.68 MB` exe. Output footprint: WRF `6.74 GiB` vs `wrf_cpp` `~1.71 GiB` for 20 fields.)*
 
@@ -48,21 +51,39 @@ sudo apt-get update && sudo apt-get install -y build-essential cmake libnetcdf-d
 
 ### Build
 
-Recommended fast build (`Clang 18 + lld + LTO` beat GCC-LTO in `v7`; `g++` works identically without `CC/CXX`):
+#### CPU (Kokkos 5.3.0 + OpenMP)
+
+CMake fetches Kokkos `5.3.0` automatically if not pre-installed (or pass `-DKokkos_ROOT=/path/to/kokkos-install`):
 
 ```bash
-CC=clang CXX=clang++ cmake -S . -B build \
+cmake -S . -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DWRF_USE_KOKKOS=ON \
   -DWRF_USE_FLOAT32=ON \
   -DWRF_OPT_NATIVE=ON \
   -DWRF_OPT_LTO=ON
 cmake --build build -j
 ```
 
+#### GPU (Kokkos 5.3.0 + CUDA, e.g., Tesla T4 / CUDA 13.0)
+
+Build/install Kokkos `5.3.0` with `-DKokkos_ENABLE_CUDA=ON -DKokkos_ENABLE_CUDA_CONSTEXPR=ON -DKokkos_ENABLE_SERIAL=ON -DKokkos_ARCH_TURING75=ON` (adjust arch for L4/A100/H100), then:
+
+```bash
+cmake -S . -B build_cuda_f32 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_COMPILER=/path/to/kokkos-install-cuda/bin/nvcc_wrapper \
+  -DKokkos_ROOT=/path/to/kokkos-install-cuda \
+  -DWRF_USE_KOKKOS=ON \
+  -DWRF_USE_FLOAT32=ON
+cmake --build build_cuda_f32 -j
+```
+
 CMake options:
+- `WRF_USE_KOKKOS` (default `ON`): build with single-source Kokkos `5.3.0` portability layer (set `OFF` for legacy OpenMP-only build).
 - `WRF_USE_FLOAT32` (default `OFF`): use `float32` matching Fortran WRF `REAL(4)`.
-- `WRF_OPT_NATIVE` (default `OFF`): enable `-O3 -march=native -funroll-loops -ffp-contract=fast -fno-math-errno -fno-trapping-math` (IEEE-safe, no `-ffast-math`).
-- `WRF_OPT_LTO` (default `OFF`): enable link-time optimization (`-flto`).
+- `WRF_OPT_NATIVE` (default `OFF`): enable `-O3 -march=native -funroll-loops -ffp-contract=fast -fno-math-errno -fno-trapping-math` on CPU (IEEE-safe, no `-ffast-math`).
+- `WRF_OPT_LTO` (default `OFF`): enable link-time optimization (`-flto`) on CPU.
 
 ### Run Correctness Tests
 
@@ -95,7 +116,8 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 .
 ├── CMakeLists.txt                   # C++20 / OpenMP / NetCDF build configuration
 ├── src/
-│   ├── field.hpp                    # Aligned Field1D/2D/3D views (i unit-stride)
+│   ├── kokkos_utils.hpp             # Kokkos 5.3.0 execution/View aliases & loop helpers
+│   ├── field.hpp                    # LayoutRight Kokkos Field1D/2D/3D (i unit-stride)
 │   ├── config.hpp                   # Domain and run configuration defaults
 │   ├── state.hpp                    # Staggered WRF-ARW DomainState & synthetic init
 │   ├── dynamics.{hpp,cpp}           # RK3, advection, acoustic solver, damping
@@ -104,7 +126,7 @@ CLI options (`./build/wrf_cpp --help`): `--input-dir`, `--output-dir`, `--hours`
 │   ├── io_netcdf.{hpp,cpp}          # NetCDF wrfinput/wrfbdy/wrfout I/O
 │   └── main.cpp                     # CLI driver and step-timing reporter
 ├── tests/
-│   └── test_correctness.cpp         # 5 analytical & conservation unit tests
+│   └── test_correctness.cpp         # 9 analytical & physics tests (18/18 f64+f32)
 ├── benchmark/
 │   ├── cpp-benchmark-report.md      # Full v0–v5b_lto vs Fortran WRF report
 │   ├── metrics_cpp.json             # Aggregated C++20 benchmark metrics
@@ -131,7 +153,7 @@ Prioritized improvements based on our 24-hour Oklahoma convective storm benchmar
 - [x] **11-way `v6.3` physics sweep & `exp04` defaults promoted:** Ranked `#1 exp04` (`storm_score = 0.066`, `bal. = 0.295`; `#2 exp11` `0.081 / 0.307`) promoted to `src/config.hpp` & `src/main.cpp` (`18/18` `ctest` PASS): `d02` peak **`86.1 mm`**, **`W +18.55 m/s`**, **`-3.56 °C` cold pool**, `21Z p95 T2` **`35.8 °C`**, `d01 >1 mm` **`22.8%`**, `24.68 min` (**`2.87×` vs WRF**). Remaining cold-start onset lag (`23:00Z`, `0.21% >1 mm` vs MRMS `24.9%`) points directly to data assimilation, higher-frequency LBCs, and earlier spin-up below.
 
 ### 2. GPU Port (Unlock `1 km` Grids & Fast Ensembles)
-- [ ] **CUDA / Kokkos backend:** Port the clean `Field3D<float>` kernels to GPUs (L4/A100) to support `1 km` convection-allowing resolution (~27× CPU cost) and multi-member ensembles in minutes.
+- [x] **CUDA / Kokkos backend (`feat/kokkos`):** Single-source **Kokkos `5.3.0` (`CUDA 13.0`)** port runs 24 h (`dt=60/20`, full NetCDF I/O, strict IEEE math) in **`198.62 s` (`3.31 min`, `435.0× RT`, `21.40×` vs WRF)** on **Tesla T4** using **`1,089 MiB` VRAM** (`7.1%`), `18/18` correctness tests PASS, `0` non-finite. Next: FP32 microphysics internals (`51.3%` of T4 GPU time) and `dyn_acoustic` tuning (`29.9%`).
 - [ ] **Higher-frequency boundaries & local refinement:** Use `1-hour` GFS/ECMWF lateral boundary updates (instead of `3-hour`) and add optional urban canopy / steep-terrain support for urban flash floods.
 
 ### 3. Rapid-Refresh Data Assimilation (Biggest Skill Jump for Hours `0–6`)

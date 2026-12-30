@@ -9,6 +9,10 @@
 #include <omp.h>
 #endif
 
+#ifdef KOKKOS_ENABLE_CUDA
+#include <cuda_runtime.h>
+#endif
+
 #include "boundary.hpp"
 #include "config.hpp"
 #include "dynamics.hpp"
@@ -362,6 +366,10 @@ int main(int argc, char** argv) {
         kokkos_settings.set_num_threads(init_threads);
     }
     Kokkos::ScopeGuard kokkos_guard(kokkos_settings);
+#ifdef KOKKOS_ENABLE_CUDA
+    // ColStrip & radiation use per-thread stack arrays exceeding CUDA's 1 KiB default.
+    cudaDeviceSetLimit(cudaLimitStackSize, 16384);
+#endif
 
     {  // Inner scope ensures all Kokkos::View fields are destroyed before Kokkos::finalize().
     wrf::RunConfig run_cfg;

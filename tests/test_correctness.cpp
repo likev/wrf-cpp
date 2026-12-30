@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+#ifdef KOKKOS_ENABLE_CUDA
+#include <cuda_runtime.h>
+#endif
+
 #include "boundary.hpp"
 #include "config.hpp"
 #include "dynamics.hpp"
@@ -182,6 +186,7 @@ void init_neutral_dry_atmosphere(DomainState& s, double theta0 = 300.0, double p
             }
         }
     }
+    s.sync_all_to_device();
 }
 
 void report_result(const char* name, bool ok) {
@@ -231,6 +236,7 @@ bool test_dry_hydrostatic_balance() {
 
     std::string msg;
     const bool finite_ok = wrf::check_state_finite(s, msg);
+    s.sync_all_to_host();
     const double max_u = max_abs_3d(s.u);
     const double max_v = max_abs_3d(s.v);
     const double max_w = max_abs_3d(s.w);
@@ -323,6 +329,7 @@ AdvRunResult run_advection_case(int nxy, double L, double total_time, double dt,
     }
 
     const double m0 = total_tracer_mass(s, q);
+    q.sync_to_device();
     const int nsteps = static_cast<int>(std::llround(total_time / dt));
     const Real rdt = static_cast<Real>(dt);
     const Real rdt3 = static_cast<Real>(dt / 3.0);
@@ -335,6 +342,7 @@ AdvRunResult run_advection_case(int nxy, double L, double total_time, double dt,
         q.swap(q_next);
     }
 
+    q.sync_to_host();
     AdvRunResult res;
     res.min_q = min_val_3d(q);
     res.finite_ok = std::isfinite(res.min_q) && std::isfinite(max_val_3d(q));
@@ -450,6 +458,7 @@ bool test_rising_thermal_bubble() {
         }
     }
 
+    s.t.sync_to_device();
     wrf::compute_hydrostatic_diagnostics(s);
     wrf::compute_pressure_and_density(s);
 
@@ -462,6 +471,7 @@ bool test_rising_thermal_bubble() {
 
     std::string msg;
     const bool finite_ok = wrf::check_state_finite(s, msg);
+    s.sync_all_to_host();
     const double max_w = max_val_3d(s.w);
     const double min_w = min_val_3d(s.w);
 
@@ -606,6 +616,7 @@ bool test_microphysics_conservation() {
     const double w0 = col_water_kgm2(cj, ci);
     double qv0 = 0.0, liq0 = 0.0, ice0 = 0.0, cpT0 = 0.0;
     col_moist_props(cj, ci, qv0, liq0, ice0, cpT0);
+    s.sync_all_to_device();
 
     for (int step = 0; step < 50; ++step) {
         wrf::step_microphysics(s, cfg.dt);
@@ -613,6 +624,7 @@ bool test_microphysics_conservation() {
 
     std::string msg;
     const bool finite_ok = wrf::check_state_finite(s, msg);
+    s.sync_all_to_host();
 
     double max_rel_water_err = 0.0;
     for (int j = 0; j < s.ny; ++j) {
@@ -692,9 +704,11 @@ bool test_microphysics_conservation() {
     };
     double wqv0 = 0.0, wcpT0 = 0.0, ww0 = 0.0;
     warm_props(wqv0, wcpT0, ww0);
+    sw.sync_all_to_device();
     for (int step = 0; step < 30; ++step) {
         wrf::step_microphysics(sw, cfg.dt);
     }
+    sw.sync_all_to_host();
     double wqv1 = 0.0, wcpT1 = 0.0, ww1 = 0.0;
     warm_props(wqv1, wcpT1, ww1);
     const double warm_water_err = std::abs(ww1 - ww0) / std::max(1.0e-12, ww0);
@@ -803,10 +817,12 @@ bool test_boundary_and_nesting() {
     const double expected_qv_bdy = qv_base + qv_rate * sim_t;
 
     const bool slice_noop = !wrf::advance_boundary_slice_if_needed(bdy, sim_t, "");
+    bdy.sync_to_device();
     wrf::apply_lateral_boundary_d01(p, bdy, sim_t, bdy_w, cfg1.dt);
 
     std::string msg_bdy;
     const bool finite_bdy = wrf::check_state_finite(p, msg_bdy);
+    p.sync_all_to_host();
     const int mid_k = p.nz / 2;
     const int mid_j = p.ny / 2;
 
@@ -873,6 +889,7 @@ bool test_boundary_and_nesting() {
 
     std::string msg_nest_c;
     const bool finite_nest_c = wrf::check_state_finite(child, msg_nest_c);
+    child.sync_all_to_host();
     const double nest_const_err = std::max({
         std::abs(static_cast<double>(child.t(6, 15, 0)) - 4.25),
         std::abs(static_cast<double>(child.t(6, 15, child.nx - 1)) - 4.25),
@@ -931,11 +948,13 @@ bool test_boundary_and_nesting() {
     child.v.zero();
     child.w.zero();
     child.ph.zero();
+    parent.sync_all_to_device();
 
     wrf::apply_nested_boundary_d02(child, parent, cfg2, bdy_w);
 
     std::string msg_nest_l;
     const bool finite_nest_l = wrf::check_state_finite(child, msg_nest_l);
+    child.sync_all_to_host();
 
     // Along south (j=0) and west (i=0) edges, a bilinearly interpolated linear field must have
     // zero second finite difference (exact linearity) and exact slope = parent_slope / ratio.
@@ -1051,7 +1070,9 @@ bool test_microphysics_2moment_coldpool() {
             }
         }
     }
+    s.sync_all_to_device();
     wrf::compute_pressure_and_density(s);
+    s.sync_all_to_host();
 
     auto col_water = [&](const DomainState& st, int j, int i) -> double {
         double wcol = static_cast<double>(st.rainnc(j, i));
@@ -1086,6 +1107,7 @@ bool test_microphysics_2moment_coldpool() {
 
     std::string msg_a;
     const bool finite_a = wrf::check_state_finite(s, msg_a);
+    s.sync_all_to_host();
     const double w1 = col_water(s, cj, ci);
     const double water_rel_err = std::abs(w1 - w0) / std::max(1.0e-12, w0);
     const double dT_k0 = level_temp_k(s, 0, cj, ci) - t0_col[0];
@@ -1135,7 +1157,9 @@ bool test_microphysics_2moment_coldpool() {
             }
         }
     }
+    ss.sync_all_to_device();
     wrf::compute_pressure_and_density(ss);
+    ss.sync_all_to_host();
 
     auto centroids = [&](const DomainState& st, double& z_q, double& z_n) {
         double sq = 0.0, szq = 0.0, sn = 0.0, szn = 0.0;
@@ -1162,6 +1186,7 @@ bool test_microphysics_2moment_coldpool() {
     }
     std::string msg_b;
     const bool finite_b = wrf::check_state_finite(ss, msg_b);
+    ss.sync_all_to_host();
     double zq1 = 0.0, zn1 = 0.0;
     centroids(ss, zq1, zn1);
     const double drop_q = zq0 - zq1;
@@ -1218,20 +1243,22 @@ bool test_multiband_radiation_diurnal() {
     const int ci = s.nx / 2;
     // Pass julian_day=172 intentionally so parsed DOY 196 from start_time_str is exercised if supported.
     wrf::step_radiation(s, static_cast<Real>(540.0), 6.0 * 3600.0, 172);
+    std::string msg_n;
+    const bool finite_n = wrf::check_state_finite(s, msg_n);
+    s.sync_all_to_host();
     const double sw_night = static_cast<double>(s.swdown(cj, ci));
     const double glw_night = static_cast<double>(s.glw(cj, ci));
     const double max_lw_tend_night = max_abs_3d(s.lw_tend);
     const double max_sw_tend_night = max_abs_3d(s.sw_tend);
-    std::string msg_n;
-    const bool finite_n = wrf::check_state_finite(s, msg_n);
 
     wrf::step_radiation(s, static_cast<Real>(540.0), 18.5 * 3600.0, 172);
+    std::string msg_d;
+    const bool finite_d = wrf::check_state_finite(s, msg_d);
+    s.sync_all_to_host();
     const double sw_noon = static_cast<double>(s.swdown(cj, ci));
     const double glw_noon = static_cast<double>(s.glw(cj, ci));
     const double max_lw_tend_noon = max_abs_3d(s.lw_tend);
     const double max_sw_tend_noon = max_abs_3d(s.sw_tend);
-    std::string msg_d;
-    const bool finite_d = wrf::check_state_finite(s, msg_d);
 
     constexpr double kMaxRadTend = 5.0e-4;  // ~43 K/day generous physical bound
     const bool night_ok = (sw_night == 0.0) &&
@@ -1300,6 +1327,7 @@ bool test_noahmp_evapotranspiration() {
         st.v.fill(static_cast<Real>(0.0));
         st.w.zero();
         st.qv.fill(static_cast<Real>(0.010));
+        st.sync_all_to_device();
         wrf::compute_pressure_and_density(st);
         return st;
     };
@@ -1318,6 +1346,8 @@ bool test_noahmp_evapotranspiration() {
     std::string msg_v, msg_b;
     const bool finite_v = wrf::check_state_finite(s_veg, msg_v);
     const bool finite_b = wrf::check_state_finite(s_bare, msg_b);
+    s_veg.sync_all_to_host();
+    s_bare.sync_all_to_host();
 
     const double lv = static_cast<double>(wrf::phys_const::Lv);
     const double lh_veg = lv * static_cast<double>(s_veg.qfx(cj, ci));
@@ -1408,6 +1438,7 @@ bool test_grell_freitas_cumulus() {
                 }
             }
         }
+        st.sync_all_to_device();
         wrf::compute_pressure_and_density(st);
         return st;
     };
@@ -1416,6 +1447,7 @@ bool test_grell_freitas_cumulus() {
     // Case A: dx = 3 km (scale-aware GF must suppress cumulus to zero)
     DomainState s_3km = build_cu_state(3000.0, 3, 0.0, 0.10);
     wrf::step_cumulus(s_3km, dt);
+    s_3km.sync_all_to_host();
     const int cj = s_3km.ny / 2;
     const int ci = s_3km.nx / 2;
     const double rain_3km = static_cast<double>(s_3km.rainc(cj, ci));
@@ -1423,6 +1455,7 @@ bool test_grell_freitas_cumulus() {
     // Case B: dx = 9 km with strong +10 K elevated cap (|CIN| >> 100 J/kg)
     DomainState s_cap = build_cu_state(9000.0, 3, 10.0, 0.10);
     wrf::step_cumulus(s_cap, dt);
+    s_cap.sync_all_to_host();
     const double rain_cap = static_cast<double>(s_cap.rainc(cj, ci));
 
     // Case C: dx = 9 km uncapped convective sounding (CAPE > 1000, CIN ~ 0, w = 0.10 m/s)
@@ -1430,6 +1463,7 @@ bool test_grell_freitas_cumulus() {
     wrf::step_cumulus(s_uncap, dt);
     std::string msg_c;
     const bool finite_c = wrf::check_state_finite(s_uncap, msg_c);
+    s_uncap.sync_all_to_host();
     const double rain_uncap = static_cast<double>(s_uncap.rainc(cj, ci));
 
     // Check exact column water conservation: sum_k dm_g * (cu_qv_tend + cu_qc_tend) * dt + rain_step == 0
@@ -1479,6 +1513,9 @@ bool test_grell_freitas_cumulus() {
 
 int main(int argc, char** argv) {
     Kokkos::ScopeGuard kokkos_guard(argc, argv);
+#ifdef KOKKOS_ENABLE_CUDA
+    cudaDeviceSetLimit(cudaLimitStackSize, 16384);
+#endif
     int failures = 0;
     {
         std::cout << "WRF-C++20 Kokkos Correctness Suite (exec="
