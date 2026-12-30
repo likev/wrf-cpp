@@ -100,6 +100,11 @@ struct DomainWorkspaces {
     Field2D<Real> ac_msft2;
     Field2D<Real> ac_w_bot_dhx;
     Field2D<Real> ac_w_bot_dhy;
+#if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || defined(KOKKOS_ENABLE_SYCL)
+    Field1D<Real> ac_inv_dznu;
+    Field3D<Real> ac_dphi_ref;
+    bool ac_geom_ready = false;
+#endif
 
     void ensure_acoustic(int nz_, int ny_, int nx_) {
         if (ac_nz == nz_ && ac_ny == ny_ && ac_nx == nx_) return;
@@ -124,6 +129,11 @@ struct DomainWorkspaces {
         ac_msft2.resize(ny_, nx_);
         ac_w_bot_dhx.resize(ny_, nx_);
         ac_w_bot_dhy.resize(ny_, nx_);
+#if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || defined(KOKKOS_ENABLE_SYCL)
+        ac_inv_dznu.resize(nz_);
+        ac_dphi_ref.resize(nz_ + 1, ny_, nx_);
+        ac_geom_ready = false;
+#endif
     }
 
     // Physics workspace (physics.cpp)

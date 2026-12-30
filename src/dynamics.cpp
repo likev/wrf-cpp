@@ -1899,6 +1899,10 @@ void acoustic_substep_impl(
     auto msft2 = aws.ac_msft2.view();
     auto dhx = aws.ac_w_bot_dhx.view();
     auto dhy = aws.ac_w_bot_dhy.view();
+#if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || defined(KOKKOS_ENABLE_SYCL)
+    auto inv_dznu_v = aws.ac_inv_dznu.view();
+    auto dphi_ref = aws.ac_dphi_ref.view();
+#endif
 
     auto u_ref = u_ref_f.const_view(), v_ref = v_ref_f.const_view();
     auto ph_ref = ph_ref_f.const_view(), t_ref = t_ref_f.const_view(), ww_ref = ww_ref_f.const_view();
@@ -1983,31 +1987,62 @@ void acoustic_substep_impl(
             });
         }
 #else
-        parallel_for_2d("ac_restore_2d", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
-            mu_d(j, i) = mu_o(j, i);
-            const Real m0 = mut_t0(j, i);
-            mut_d(j, i) = m0;
-            mut_cur(j, i) = m0;
-        });
-        parallel_for_3d("ac_restore_mass", 0, nz, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
-            t_d(k, j, i) = t_o(k, j, i);
-            p_d(k, j, i) = p_old(k, j, i);
-            al_d(k, j, i) = al_old(k, j, i);
-            alt_d(k, j, i) = alt_old(k, j, i);
-            t_rhs_base(k, j, i) = mut_hyb(mut_t0(j, i), c1h(k), c2h(k)) * t_tend(k, j, i) - base_div_t(k, j, i);
-        });
-        parallel_for_3d("ac_restore_u", 0, nz, 0, ny, 0, nx + 1, KOKKOS_LAMBDA(int k, int j, int i) { u_d(k, j, i) = u_o(k, j, i); });
-        parallel_for_3d("ac_restore_v", 0, nz, 0, ny + 1, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) { v_d(k, j, i) = v_o(k, j, i); });
-        parallel_for_3d("ac_restore_wph", 0, nz + 1, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
-            w_d(k, j, i) = w_o(k, j, i);
-            ph_d(k, j, i) = ph_o(k, j, i);
-            ww_d(k, j, i) = ww_ref(k, j, i);
+        // Opt E1: single flat fused restore kernel on GPU (5 launches -> 1 launch)
+        const int n_2d = ny * nx;
+        const int n_mass = nz * n_2d;
+        const int n_u = nz * ny * (nx + 1);
+        const int n_v = nz * (ny + 1) * nx;
+        const int n_wph = (nz + 1) * n_2d;
+        const int o_mass = n_2d;
+        const int o_u = o_mass + n_mass;
+        const int o_v = o_u + n_u;
+        const int o_wph = o_v + n_v;
+        const int total = o_wph + n_wph;
+        Kokkos::parallel_for("ac_restore_gpu", Kokkos::RangePolicy<ExecSpace>(0, total),
+                             KOKKOS_LAMBDA(int idx) {
+            if (idx < o_mass) {
+                const int j = idx / nx, i = idx % nx;
+                mu_d(j, i) = mu_o(j, i);
+                const Real m0 = mut_t0(j, i);
+                mut_d(j, i) = m0;
+                mut_cur(j, i) = m0;
+            } else if (idx < o_u) {
+                const int r = idx - o_mass;
+                const int kj = r / nx, i = r % nx;
+                const int k = kj / ny, j = kj % ny;
+                t_d(k, j, i) = t_o(k, j, i);
+                p_d(k, j, i) = p_old(k, j, i);
+                al_d(k, j, i) = al_old(k, j, i);
+                alt_d(k, j, i) = alt_old(k, j, i);
+                t_rhs_base(k, j, i) = mut_hyb(mut_t0(j, i), c1h(k), c2h(k)) * t_tend(k, j, i) - base_div_t(k, j, i);
+            } else if (idx < o_v) {
+                const int r = idx - o_u;
+                const int nxp1 = nx + 1;
+                const int kj = r / nxp1, i = r % nxp1;
+                const int k = kj / ny, j = kj % ny;
+                u_d(k, j, i) = u_o(k, j, i);
+            } else if (idx < o_wph) {
+                const int r = idx - o_v;
+                const int nyp1 = ny + 1;
+                const int kj = r / nx, i = r % nx;
+                const int k = kj / nyp1, j = kj % nyp1;
+                v_d(k, j, i) = v_o(k, j, i);
+            } else {
+                const int r = idx - o_wph;
+                const int kj = r / nx, i = r % nx;
+                const int k = kj / ny, j = kj % ny;
+                w_d(k, j, i) = w_o(k, j, i);
+                ph_d(k, j, i) = ph_o(k, j, i);
+                ww_d(k, j, i) = ww_ref(k, j, i);
+            }
         });
 #endif
     }
 
     if (init_ref_cache) {
         auto mut_in = s.mut.const_view();
+        auto p_cur = s.p.const_view(), al_cur = s.al.const_view(), alt_cur = s.alt.const_view();
+#if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
         parallel_for_2d("ac_init_geom", 0, ny + 1, 0, nx + 1, KOKKOS_LAMBDA(int j, int i) {
             if (j < ny) inv_msfu(j, i) = kOne / msfu(j, i);
             if (i < nx) inv_msfv(j, i) = kOne / msfv(j, i);
@@ -2023,7 +2058,6 @@ void acoustic_substep_impl(
                 mut_cur(j, i) = m0;
             }
         });
-        auto p_cur = s.p.const_view(), al_cur = s.al.const_view(), alt_cur = s.alt.const_view();
         parallel_for_3d("ac_init_ref", 0, nz, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
             p_old(k, j, i) = p_cur(k, j, i);
             al_old(k, j, i) = al_cur(k, j, i);
@@ -2058,6 +2092,81 @@ void acoustic_substep_impl(
             base_div_t(k, j, i) = bd;
             t_rhs_base(k, j, i) = mut_old_c * t_tend(k, j, i) - bd;
         });
+#else
+        // Opt E1: compute static geometry once per domain; fuse ref + bdiv + dphi_ref into 1 GPU launch.
+        if (!aws.ac_geom_ready) {
+            parallel_for_2d("ac_static_geom_gpu", 0, ny + 1, 0, nx + 1, KOKKOS_LAMBDA(int j, int i) {
+                if (j < ny) inv_msfu(j, i) = kOne / msfu(j, i);
+                if (i < nx) inv_msfv(j, i) = kOne / msfv(j, i);
+                if (j < ny && i < nx) {
+                    const int jm1 = (j > 0) ? (j - 1) : 0, jp1 = (j + 1 < ny) ? (j + 1) : (ny - 1);
+                    const int im1 = (i > 0) ? (i - 1) : 0, ip1 = (i + 1 < nx) ? (i + 1) : (nx - 1);
+                    const Real m = msft(j, i);
+                    msft2(j, i) = m * m;
+                    dhx(j, i) = m * (hgt(j, ip1) - hgt(j, im1)) / (static_cast<Real>((ip1 - im1) > 1 ? (ip1 - im1) : 1) * dx);
+                    dhy(j, i) = m * (hgt(jp1, i) - hgt(jm1, i)) / (static_cast<Real>((jp1 - jm1) > 1 ? (jp1 - jm1) : 1) * dy);
+                }
+            });
+            parallel_for_1d("ac_inv_dznu_gpu", 0, nz, KOKKOS_LAMBDA(int k) {
+                const int km1 = (k > 0) ? (k - 1) : 0, kp1 = (k + 1 < nz) ? (k + 1) : (nz - 1);
+                inv_dznu_v(k) = kOne / (znu(kp1) - znu(km1));
+            });
+            aws.ac_geom_ready = true;
+        }
+        parallel_for_3d("ac_init_gpu", 0, nz + 1, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
+            if (k == 0) {
+                const Real m0 = mut_in(j, i);
+                mut_t0(j, i) = m0;
+                mut_cur(j, i) = m0;
+            }
+            if (k < nz) {
+                const int jm1 = (j > 0) ? (j - 1) : 0, jp1 = (j + 1 < ny) ? (j + 1) : (ny - 1);
+                const int im1 = (i > 0) ? (i - 1) : 0, ip1 = (i + 1 < nx) ? (i + 1) : (nx - 1);
+                const Real c1h_k = c1h(k), c2h_k = c2h(k);
+                const Real m_c = mut_in(j, i);
+                const Real mut0 = mut_hyb(m_c, c1h_k, c2h_k);
+                const Real pk = p_cur(k, j, i);
+                const Real altk = alt_cur(k, j, i);
+                p_old(k, j, i) = pk;
+                al_old(k, j, i) = al_cur(k, j, i);
+                alt_old(k, j, i) = altk;
+                const Real t0 = t_ref(k, j, i);
+                const Real theta0 = wrf_max(kMinTheta, t0 + kTBase);
+                const Real qt0 = wrf_max(kZero, qv(k, j, i)) + wrf_max(kZero, qc(k, j, i)) +
+                                 wrf_max(kZero, qr(k, j, i)) + wrf_max(kZero, qi(k, j, i)) +
+                                 wrf_max(kZero, qs(k, j, i)) + wrf_max(kZero, qg(k, j, i));
+                const Real pf = wrf_max(kOne, pb(k, j, i) + pk);
+                const Real alt0 = wrf_max(kMinAlt, altk);
+                p_full_save(k, j, i) = pf;
+                alpha_t_save(k, j, i) = alt0 / theta0;
+                c_coef(k, j, i) = (kGamma * pf) / (alt0 * mut0);
+                mt_init(k, j, i) = mut0 * t0;
+                qt_cache(k, j, i) = qt0;
+
+                const Real mut_uw = kHalf * (mut_hyb(mut_in(j, im1), c1h_k, c2h_k) + mut0);
+                const Real mut_ue = kHalf * (mut0 + mut_hyb(mut_in(j, ip1), c1h_k, c2h_k));
+                const Real mut_vs = kHalf * (mut_hyb(mut_in(jm1, i), c1h_k, c2h_k) + mut0);
+                const Real mut_vn = kHalf * (mut0 + mut_hyb(mut_in(jp1, i), c1h_k, c2h_k));
+                const Real base_div_h = msft2(j, i) * (
+                    (mut_ue * u_ref(k, j, i + 1) * inv_msfu(j, i + 1) - mut_uw * u_ref(k, j, i) * inv_msfu(j, i)) * inv_dx +
+                    (mut_vn * v_ref(k, j + 1, i) * inv_msfv(j + 1, i) - mut_vs * v_ref(k, j, i) * inv_msfv(j, i)) * inv_dy);
+                const Real bd = (base_div_h + (ww_ref(k + 1, j, i) - ww_ref(k, j, i)) * rdnw(k)) * t0;
+                base_div_t(k, j, i) = bd;
+                t_rhs_base(k, j, i) = mut0 * t_tend(k, j, i) - bd;
+            }
+            if (k >= 1) {
+                Real dphi = kZero;
+                if (k < nz) {
+                    dphi = kHalf * ((phb(k + 1, j, i) + ph_ref(k + 1, j, i)) -
+                                    (phb(k - 1, j, i) + ph_ref(k - 1, j, i))) * rdn(k);
+                } else {
+                    dphi = ((phb(nz, j, i) + ph_ref(nz, j, i)) -
+                            (phb(nz - 1, j, i) + ph_ref(nz - 1, j, i))) * rdnw(nz - 1);
+                }
+                dphi_ref(k, j, i) = dphi;
+            }
+        });
+#endif
     }
 
     auto div3d = s.div3d.view();
@@ -2211,64 +2320,80 @@ void acoustic_substep_impl(
             });
         }
 #else
-        // Opt C1: inline div3d + fuse ac_u and ac_v into ONE flat coalesced GPU kernel.
-        const int u_ny_nxp1 = ny * (nx + 1);
-        const int u_count = nz * u_ny_nxp1;
-        const int v_nyp1_nx = (ny + 1) * nx;
-        const int v_count = nz * v_nyp1_nx;
-        Kokkos::parallel_for("ac_uv_gpu", Kokkos::RangePolicy<ExecSpace>(0, u_count + v_count),
-                             KOKKOS_LAMBDA(int idx) {
-            if (idx < u_count) {
-                const int k = idx / u_ny_nxp1;
-                const int rem = idx % u_ny_nxp1;
-                const int j = rem / (nx + 1);
-                const int i = rem % (nx + 1);
-                if (i == 0 || i == nx) { u_out(k, j, i) = u_v(k, j, i); return; }
-                const int km1 = (k > 0) ? (k - 1) : 0, kp1 = (k + 1 < nz) ? (k + 1) : (nz - 1);
-                const Real inv_dznu = kOne / (znu(kp1) - znu(km1)), c1h_k = c1h(k), c2h_k = c2h(k);
-                const Real mut_u = mut_hyb(kHalf * (mut_cur(j, i - 1) + mut_cur(j, i)), c1h_k, c2h_k);
-                const Real mu_u = c1h_k * kHalf * (mu_v(j, i - 1) + mu_v(j, i));
-                const Real inv_1pqt_mut = kOne / ((kOne + kHalf * (qt_cache(k, j, i - 1) + qt_cache(k, j, i))) * mut_u);
-                const Real ph_w = kHalf * (ph_v(k, j, i - 1) + ph_v(k + 1, j, i - 1)), ph_e = kHalf * (ph_v(k, j, i) + ph_v(k + 1, j, i));
-                const Real phb_w = kHalf * (phb(k, j, i - 1) + phb(k + 1, j, i - 1)), phb_e = kHalf * (phb(k, j, i) + phb(k + 1, j, i));
-                const Real dp_deta = kHalf * ((p_v(kp1, j, i - 1) + p_v(kp1, j, i)) - (p_v(km1, j, i - 1) + p_v(km1, j, i))) * inv_dznu;
-                const Real pgf_u = -msfu(j, i) * inv_1pqt_mut * (
-                    mut_u * ((ph_e - ph_w) * inv_dx + kHalf * (alt_v(k, j, i - 1) + alt_v(k, j, i)) * (p_v(k, j, i) - p_v(k, j, i - 1)) * inv_dx +
-                             kHalf * (al_v(k, j, i - 1) + al_v(k, j, i)) * (pb(k, j, i) - pb(k, j, i - 1)) * inv_dx) +
-                    ((phb_e + ph_e) - (phb_w + ph_w)) * inv_dx * (dp_deta - mu_u));
-                const Real u_c = u_v(k, j, i);
-                const Real div_e = msft(j, i) * ((u_v(k, j, i + 1) - u_c) * inv_dx +
-                                                 (v_v(k, j + 1, i) - v_v(k, j, i)) * inv_dy);
-                const Real div_w = msft(j, i - 1) * ((u_c - u_v(k, j, i - 1)) * inv_dx +
-                                                     (v_v(k, j + 1, i - 1) - v_v(k, j, i - 1)) * inv_dy);
-                u_out(k, j, i) = u_c + dt_s * (u_tend(k, j, i) + pgf_u + (div_u_scale * inv_msfu(j, i)) * (div_e - div_w));
-            } else {
-                const int idx2 = idx - u_count;
-                const int k = idx2 / v_nyp1_nx;
-                const int rem = idx2 % v_nyp1_nx;
-                const int j = rem / nx;
-                const int i = rem % nx;
-                if (j == 0 || j == ny) { v_out(k, j, i) = v_v(k, j, i); return; }
-                const int km1 = (k > 0) ? (k - 1) : 0, kp1 = (k + 1 < nz) ? (k + 1) : (nz - 1);
-                const Real inv_dznu = kOne / (znu(kp1) - znu(km1)), c1h_k = c1h(k), c2h_k = c2h(k);
-                const Real mut_vc = mut_hyb(kHalf * (mut_cur(j - 1, i) + mut_cur(j, i)), c1h_k, c2h_k);
-                const Real mu_vc = c1h_k * kHalf * (mu_v(j - 1, i) + mu_v(j, i));
-                const Real inv_1pqt_mut = kOne / ((kOne + kHalf * (qt_cache(k, j - 1, i) + qt_cache(k, j, i))) * mut_vc);
-                const Real ph_sc = kHalf * (ph_v(k, j - 1, i) + ph_v(k + 1, j - 1, i)), ph_nc = kHalf * (ph_v(k, j, i) + ph_v(k + 1, j, i));
-                const Real phb_sc = kHalf * (phb(k, j - 1, i) + phb(k + 1, j - 1, i)), phb_nc = kHalf * (phb(k, j, i) + phb(k + 1, j, i));
-                const Real dp_deta = kHalf * ((p_v(kp1, j - 1, i) + p_v(kp1, j, i)) - (p_v(km1, j - 1, i) + p_v(km1, j, i))) * inv_dznu;
-                const Real pgf_v = -msfv(j, i) * inv_1pqt_mut * (
-                    mut_vc * ((ph_nc - ph_sc) * inv_dy + kHalf * (alt_v(k, j - 1, i) + alt_v(k, j, i)) * (p_v(k, j, i) - p_v(k, j - 1, i)) * inv_dy +
-                              kHalf * (al_v(k, j - 1, i) + al_v(k, j, i)) * (pb(k, j, i) - pb(k, j - 1, i)) * inv_dy) +
-                    ((phb_nc + ph_nc) - (phb_sc + ph_sc)) * inv_dy * (dp_deta - mu_vc));
-                const Real v_c = v_v(k, j, i);
-                const Real div_n = msft(j, i) * ((u_v(k, j, i + 1) - u_v(k, j, i)) * inv_dx +
-                                                 (v_v(k, j + 1, i) - v_c) * inv_dy);
-                const Real div_s = msft(j - 1, i) * ((u_v(k, j - 1, i + 1) - u_v(k, j - 1, i)) * inv_dx +
-                                                     (v_c - v_v(k, j - 1, i)) * inv_dy);
-                v_out(k, j, i) = v_c + dt_s * (v_tend(k, j, i) + pgf_v + (div_v_scale * inv_msfv(j, i)) * (div_n - div_s));
-            }
-        });
+        // Opt F1: high-occupancy 3D ac_div3d_gpu + cell-fused 3D ac_uv_cell_gpu with __ldg & inv_dznu.
+        {
+            ConstRestrictView1D<Real> r_c1h = c1h, r_c2h = c2h, r_inv_dznu = inv_dznu_v;
+            ConstRestrictView2D<Real> r_mut_cur = mut_cur, r_mu = mu_v, r_msft = msft;
+            ConstRestrictView2D<Real> r_msfu = msfu, r_msfv = msfv;
+            ConstRestrictView2D<Real> r_inv_msfu = inv_msfu, r_inv_msfv = inv_msfv;
+            ConstRestrictView3D<Real> r_u = u_v, r_v = v_v, r_ph = ph_v, r_phb = phb;
+            ConstRestrictView3D<Real> r_p = p_v, r_pb = pb, r_al = al_v, r_alt = alt_v;
+            ConstRestrictView3D<Real> r_qt = qt_cache, r_ut = u_tend, r_vt = v_tend;
+
+            parallel_for_3d("ac_div3d_gpu", 0, nz, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
+                div3d(k, j, i) = r_msft(j, i) * ((r_u(k, j, i + 1) - r_u(k, j, i)) * inv_dx +
+                                                 (r_v(k, j + 1, i) - r_v(k, j, i)) * inv_dy);
+            });
+
+            ConstRestrictView3D<Real> r_div = div3d;
+            parallel_for_3d("ac_uv_cell_gpu", 0, nz, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
+                const int km1 = (k > 0) ? (k - 1) : 0;
+                const int kp1 = (k + 1 < nz) ? (k + 1) : (nz - 1);
+                const Real c1h_k = r_c1h(k), c2h_k = r_c2h(k), inv_dznu_k = r_inv_dznu(k);
+                const Real mut_c = r_mut_cur(j, i);
+                const Real mu_c = r_mu(j, i);
+                const Real qt_c = r_qt(k, j, i);
+                const Real ph_c = kHalf * (r_ph(k, j, i) + r_ph(k + 1, j, i));
+                const Real phb_c = kHalf * (r_phb(k, j, i) + r_phb(k + 1, j, i));
+                const Real p_c = r_p(k, j, i);
+                const Real pm_c = r_p(km1, j, i);
+                const Real pp_c = r_p(kp1, j, i);
+                const Real pb_c = r_pb(k, j, i);
+                const Real alt_c = r_alt(k, j, i);
+                const Real al_c = r_al(k, j, i);
+                const Real div_c = r_div(k, j, i);
+
+                if (i == 0) {
+                    u_out(k, j, 0) = r_u(k, j, 0);
+                } else {
+                    const Real mut_u = mut_hyb(kHalf * (r_mut_cur(j, i - 1) + mut_c), c1h_k, c2h_k);
+                    const Real mu_u = c1h_k * kHalf * (r_mu(j, i - 1) + mu_c);
+                    const Real inv_1pqt_mut = kOne / ((kOne + kHalf * (r_qt(k, j, i - 1) + qt_c)) * mut_u);
+                    const Real ph_w = kHalf * (r_ph(k, j, i - 1) + r_ph(k + 1, j, i - 1));
+                    const Real phb_w = kHalf * (r_phb(k, j, i - 1) + r_phb(k + 1, j, i - 1));
+                    const Real dp_deta = kHalf * ((r_p(kp1, j, i - 1) + pp_c) - (r_p(km1, j, i - 1) + pm_c)) * inv_dznu_k;
+                    const Real pgf_u = -r_msfu(j, i) * inv_1pqt_mut * (
+                        mut_u * ((ph_c - ph_w) * inv_dx +
+                                 kHalf * (r_alt(k, j, i - 1) + alt_c) * (p_c - r_p(k, j, i - 1)) * inv_dx +
+                                 kHalf * (r_al(k, j, i - 1) + al_c) * (pb_c - r_pb(k, j, i - 1)) * inv_dx) +
+                        ((phb_c + ph_c) - (phb_w + ph_w)) * inv_dx * (dp_deta - mu_u));
+                    u_out(k, j, i) = r_u(k, j, i) + dt_s * (r_ut(k, j, i) + pgf_u + (div_u_scale * r_inv_msfu(j, i)) * (div_c - r_div(k, j, i - 1)));
+                }
+                if (i == nx - 1) {
+                    u_out(k, j, nx) = r_u(k, j, nx);
+                }
+
+                if (j == 0) {
+                    v_out(k, 0, i) = r_v(k, 0, i);
+                } else {
+                    const Real mut_vc = mut_hyb(kHalf * (r_mut_cur(j - 1, i) + mut_c), c1h_k, c2h_k);
+                    const Real mu_vc = c1h_k * kHalf * (r_mu(j - 1, i) + mu_c);
+                    const Real inv_1pqt_mut = kOne / ((kOne + kHalf * (r_qt(k, j - 1, i) + qt_c)) * mut_vc);
+                    const Real ph_sc = kHalf * (r_ph(k, j - 1, i) + r_ph(k + 1, j - 1, i));
+                    const Real phb_sc = kHalf * (r_phb(k, j - 1, i) + r_phb(k + 1, j - 1, i));
+                    const Real dp_deta = kHalf * ((r_p(kp1, j - 1, i) + pp_c) - (r_p(km1, j - 1, i) + pm_c)) * inv_dznu_k;
+                    const Real pgf_v = -r_msfv(j, i) * inv_1pqt_mut * (
+                        mut_vc * ((ph_c - ph_sc) * inv_dy +
+                                  kHalf * (r_alt(k, j - 1, i) + alt_c) * (p_c - r_p(k, j - 1, i)) * inv_dy +
+                                  kHalf * (r_al(k, j - 1, i) + al_c) * (pb_c - r_pb(k, j - 1, i)) * inv_dy) +
+                        ((phb_c + ph_c) - (phb_sc + ph_sc)) * inv_dy * (dp_deta - mu_vc));
+                    v_out(k, j, i) = r_v(k, j, i) + dt_s * (r_vt(k, j, i) + pgf_v + (div_v_scale * r_inv_msfv(j, i)) * (div_c - r_div(k, j - 1, i)));
+                }
+                if (j == ny - 1) {
+                    v_out(k, ny, i) = r_v(k, ny, i);
+                }
+            });
+        }
 #endif
 
         s.u.swap(s.scratch_u);
@@ -2411,6 +2536,7 @@ void acoustic_substep_impl(
             }
         }
 #endif
+#if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
         if (!ran_mass_host) {
             parallel_for_2d("ac_mass_ww", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
                 const int jm1 = (j > 0) ? (j - 1) : 0, jp1 = (j + 1 < ny) ? (j + 1) : (ny - 1);
@@ -2463,6 +2589,9 @@ void acoustic_substep_impl(
                 t_v(k, j, i) = mf / mnew;
             });
         }
+#else
+        (void)ran_mass_host;
+#endif
 
 #if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
         // Vertically implicit Thomas solve for (w, ph) + EOS refresh (AVX2 compile-time strip on CPU!)
@@ -2636,130 +2765,218 @@ void acoustic_substep_impl(
             }
         });
 #else
-        // Opt C2: Single-column GPU Thomas solve shrunk from 11 arrays -> 3 arrays (r_ph, c_prime, w_new).
-        parallel_for_2d("ac_thomas", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
-            Real r_ph[kMaxNz + 1];
-            Real c_prime[kMaxNz];
-            Real w_new[kMaxNz + 1];
+        // Opt F2: 5-kernel high-occupancy 3D-split + bank-conflict-free shared-memory lean Thomas.
+        // Reuses unused DomainState scratch fields (NEVER scratch_w, which aliases ww_ref_f).
+        {
+            const bool is_last_sub = (step + 1 == nsub);
+            auto rhs_fh_buf = s.scratch_s1.view();
+            auto p_eos_buf = s.scratch_s2.view();
+            auto r_ph_buf = s.scratch_flux_z.view();
 
-            const Real mu_n = mu_new(j, i);
-            const Real mut_n = mut_next(j, i);
-            mu_v(j, i) = mu_n;
-            mut_v(j, i) = mut_n;
-            const Real w_bot = kHalf * (u_new(0, j, i) + u_new(0, j, i + 1)) * dhx(j, i) +
-                               kHalf * (v_new(0, j, i) + v_new(0, j + 1, i)) * dhy(j, i);
-            r_ph[0] = kZero;
-            w_new[0] = w_bot;
-            w_new[nz] = kZero;
+            ConstRestrictView1D<Real> r_c1h = c1h, r_c2h = c2h, r_c1f = c1f, r_c2f = c2f;
+            ConstRestrictView1D<Real> r_dnw = dnw, r_rdnw = rdnw, r_rdn = rdn;
+            ConstRestrictView2D<Real> r_mut_cur = mut_cur, r_mub = mub, r_msft2 = msft2;
+            ConstRestrictView2D<Real> r_inv_msfu = inv_msfu, r_inv_msfv = inv_msfv;
+            ConstRestrictView2D<Real> r_dhx = dhx, r_dhy = dhy;
+            ConstRestrictView3D<Real> r_un = u_new, r_vn = v_new, r_ur = u_ref, r_vr = v_ref;
+            ConstRestrictView3D<Real> r_tr = t_ref, r_wwr = ww_ref, r_trhs = t_rhs_base;
+            ConstView3D<Real> r_mts = mt_src;  // may alias mt_save on step > 0
+            ConstRestrictView3D<Real> r_pht = ph_tend, r_wt = w_tend;
+            ConstRestrictView3D<Real> r_dphir = dphi_ref, r_alb = alb, r_pb = pb;
+            ConstRestrictView3D<Real> r_ats = alpha_t_save, r_pfs = p_full_save, r_cc = c_coef, r_qt = qt_cache;
 
-            for (int k = 1; k <= nz; ++k) {
-                const Real inv_mw = kOne / mut_hyb(mut_n, c1f(k), c2f(k));
-                Real dphi = kZero;
-                if (k < nz) {
-                    dphi = kHalf * ((phb(k + 1, j, i) + ph_ref(k + 1, j, i)) -
-                                    (phb(k - 1, j, i) + ph_ref(k - 1, j, i))) * rdn(k);
-                } else {
-                    dphi = ((phb(nz, j, i) + ph_ref(nz, j, i)) -
-                            (phb(nz - 1, j, i) + ph_ref(nz - 1, j, i))) * rdnw(nz - 1);
-                }
-                r_ph[k] = dt_s * (ph_tend(k, j, i) + g_fm * w_v(k, j, i) - (ww_v(k, j, i) * inv_mw) * dphi);
-            }
+            // Kernel 2a: horizontal dry-mass flux divergence + horizontal theta flux divergence
+            parallel_for_3d("ac_div_fh_3d_gpu", 0, nz, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
+                const int jm1 = (j > 0) ? (j - 1) : 0, jp1 = (j + 1 < ny) ? (j + 1) : (ny - 1);
+                const int im1 = (i > 0) ? (i - 1) : 0, ip1 = (i + 1 < nx) ? (i + 1) : (nx - 1);
+                const Real c1h_k = r_c1h(k), c2h_k = r_c2h(k);
+                const Real mc = mut_hyb(r_mut_cur(j, i), c1h_k, c2h_k);
+                const Real muw = kHalf * (mut_hyb(r_mut_cur(j, im1), c1h_k, c2h_k) + mc);
+                const Real mue = kHalf * (mc + mut_hyb(r_mut_cur(j, ip1), c1h_k, c2h_k));
+                const Real mvs = kHalf * (mut_hyb(r_mut_cur(jm1, i), c1h_k, c2h_k) + mc);
+                const Real mvn = kHalf * (mc + mut_hyb(r_mut_cur(jp1, i), c1h_k, c2h_k));
 
-            // Fused EOS + tridiagonal assembly + forward Thomas sweep
-            const int n_int = nz - 1;
-            if (n_int > 0) {
-                // Level k = 0
-                Real p_prev = kZero, k_prev = kZero, dp_prev = kZero;
-                {
-                    const Real rdnw_k = rdnw(0), c1h_k = c1h(0), c2h_k = c2h(0);
-                    const Real inv_mh = kOne / mut_hyb(mut_n, c1h_k, c2h_k);
-                    const Real alb_k = alb(0, j, i);
-                    const Real al_k = (-rdnw_k * (ph_v(1, j, i) - ph_v(0, j, i)) - (c1h_k * mu_n) * alb_k) * inv_mh;
-                    const Real alt_k = wrf_max(kMinAlt, alb_k + al_k);
-                    const Real theta = wrf_max(kMinTheta, t_v(0, j, i) + kTBase);
-                    const Real eps = (theta * alpha_t_save(0, j, i)) / alt_k - kOne;
-                    const Real pfac = (Kokkos::abs(eps) > kPowTol)
-                                          ? wrf_fast_pow_exp_log(kOne + eps, kGamma)
-                                          : pow_gamma_1p_poly(eps);
-                    p_prev = p_full_save(0, j, i) * pfac - pb(0, j, i);
-                    if (need_diag_out) p_v(0, j, i) = p_prev;
-                    const Real c_k = c_coef(0, j, i);
-                    k_prev = c_k * (-rdnw_k * dt_g_fp);
-                    dp_prev = c_k * rdnw_k * (r_ph[1] - r_ph[0]);
-                }
+                const Real m2 = r_msft2(j, i);
+                const Real imfu_w = r_inv_msfu(j, i), imfu_e = r_inv_msfu(j, i + 1);
+                const Real imfv_s = r_inv_msfv(j, i), imfv_n = r_inv_msfv(j + 1, i);
+                const Real u_w = r_un(k, j, i), u_e = r_un(k, j, i + 1);
+                const Real v_s = r_vn(k, j, i), v_n = r_vn(k, j + 1, i);
 
-                Real inv_diag_prev = kOne, sup_prev = kZero, rhs_prev = kZero;
-                for (int k = 1; k <= n_int; ++k) {
-                    const Real rdnw_k = rdnw(k), c1h_k = c1h(k), c2h_k = c2h(k);
-                    const Real inv_mh = kOne / mut_hyb(mut_n, c1h_k, c2h_k);
-                    const Real alb_k = alb(k, j, i);
-                    const Real al_k = (-rdnw_k * (ph_v(k + 1, j, i) - ph_v(k, j, i)) - (c1h_k * mu_n) * alb_k) * inv_mh;
-                    const Real alt_k = wrf_max(kMinAlt, alb_k + al_k);
-                    const Real theta = wrf_max(kMinTheta, t_v(k, j, i) + kTBase);
-                    const Real eps = (theta * alpha_t_save(k, j, i)) / alt_k - kOne;
-                    const Real pfac = (Kokkos::abs(eps) > kPowTol)
-                                          ? wrf_fast_pow_exp_log(kOne + eps, kGamma)
-                                          : pow_gamma_1p_poly(eps);
-                    const Real p_cur = p_full_save(k, j, i) * pfac - pb(k, j, i);
-                    if (need_diag_out) p_v(k, j, i) = p_cur;
-                    const Real c_k = c_coef(k, j, i);
-                    const Real k_cur = c_k * (-rdnw_k * dt_g_fp);
-                    const Real dp_cur = c_k * rdnw_k * (r_ph[k + 1] - r_ph[k]);
+                div3d(k, j, i) = m2 * ((mue * u_e * imfu_e - muw * u_w * imfu_w) * inv_dx +
+                                       (mvn * v_n * imfv_n - mvs * v_s * imfv_s) * inv_dy);
 
-                    const Real rdn_k = rdn(k);
-                    const Real inv_mw = kOne / mut_hyb(mut_n, c1f(k), c2f(k));
-                    const Real qt_k = kHalf * (qt_cache(k - 1, j, i) + qt_cache(k, j, i));
-                    const Real inv_1pqt = kOne / (kOne + qt_k);
-                    const Real g_over = (kG * inv_mw) * inv_1pqt;
-                    const Real neg_a = (dt_g_fp * rdn_k) * inv_mw * inv_1pqt;
-                    const Real pgrad = g_over * ((p_cur - p_prev) * rdn_k - c1f(k) * mu_n) -
-                                       (kG * qt_k) * inv_1pqt;
-                    const Real sv = neg_a * k_prev;
-                    const Real spv = neg_a * k_cur;
-                    Real dv = kOne - sv - spv;
-                    Real rv = w_v(k, j, i) + dt_s * (w_tend(k, j, i) + pgrad) + neg_a * (dp_cur - dp_prev);
+                const Real tc = r_tr(k, j, i);
+                const Real duw = muw * (u_w - r_ur(k, j, i)) * imfu_w;
+                const Real due = mue * (u_e - r_ur(k, j, i + 1)) * imfu_e;
+                const Real dvs = mvs * (v_s - r_vr(k, j, i)) * imfv_s;
+                const Real dvn = mvn * (v_n - r_vr(k, j + 1, i)) * imfv_n;
+                const Real fh = m2 * ((due * kHalf * (tc + r_tr(k, j, ip1)) - duw * kHalf * (r_tr(k, j, im1) + tc)) * inv_dx +
+                                      (dvn * kHalf * (tc + r_tr(k, jp1, i)) - dvs * kHalf * (r_tr(k, jm1, i) + tc)) * inv_dy);
+                rhs_fh_buf(k, j, i) = r_trhs(k, j, i) - fh;
+            });
 
-                    if (k > 1) {
-                        const Real fac = sv * inv_diag_prev;
-                        dv -= fac * sup_prev;
-                        rv -= fac * rhs_prev;
-                    }
-                    inv_diag_prev = kOne / dv;
-                    c_prime[k] = spv * inv_diag_prev;
-                    w_new[k] = rv * inv_diag_prev;
-                    sup_prev = spv;
-                    rhs_prev = rv;
-
-                    p_prev = p_cur;
-                    k_prev = k_cur;
-                    dp_prev = dp_cur;
-                }
-                // Back-substitution (w_new[n_int] is already final)
-                for (int k = n_int - 1; k >= 1; --k) {
-                    w_new[k] -= c_prime[k] * w_new[k + 1];
-                }
-            }
-
-            w_v(0, j, i) = w_bot;
-            for (int k = 1; k <= nz; ++k) {
-                ph_v(k, j, i) += r_ph[k] + dt_g_fp * w_new[k];
-                w_v(k, j, i) = w_new[k];
-            }
-            w_v(nz, j, i) = kZero;
-
-            if (need_diag_out) {
+            // Kernel 2b: column dry-mass update + ww vertical integration (zero local arrays)
+            ConstRestrictView3D<Real> r_div = div3d;
+            parallel_for_2d("ac_ww_2d_gpu", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
+                Real dmu_dt = kZero;
                 for (int k = 0; k < nz; ++k) {
-                    const Real rdnw_k = rdnw(k), c1h_k = c1h(k), c2h_k = c2h(k);
+                    dmu_dt += r_div(k, j, i) * r_dnw(k);
+                }
+                const Real mu_n = mu_v(j, i) + dt_s * dmu_dt;
+                const Real mut_n = wrf_max(kOne, r_mub(j, i) + mu_n);
+                mu_v(j, i) = mu_n;
+                mut_v(j, i) = mut_n;
+                mut_next(j, i) = mut_n;
+                Real ww_k = kZero;
+                ww_v(0, j, i) = kZero;
+                for (int k = 0; k < nz; ++k) {
+                    ww_k -= (r_c1h(k) * inv_c1h_int * dmu_dt + r_div(k, j, i)) * r_dnw(k);
+                    ww_v(k + 1, j, i) = (k + 1 < nz) ? ww_k : kZero;
+                }
+            });
+
+            // Kernel 2c: fused 3D t update + r_ph + p_eos
+            ConstRestrictView2D<Real> r_mu_next = mu_v, r_mut_next = mut_next;
+            ConstRestrictView3D<Real> r_ww = ww_v, r_w_ro = w_v, r_ph_ro = ph_v, r_rhs_fh = rhs_fh_buf;
+            parallel_for_3d("ac_t_rph_peos_3d_gpu", 0, nz + 1, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
+                const Real mut_n = r_mut_next(j, i);
+                if (k == 0) {
+                    r_ph_buf(0, j, i) = kZero;
+                } else {
+                    const Real inv_mw = kOne / mut_hyb(mut_n, r_c1f(k), r_c2f(k));
+                    r_ph_buf(k, j, i) = dt_s * (r_pht(k, j, i) + g_fm * r_w_ro(k, j, i) -
+                                                (r_ww(k, j, i) * inv_mw) * r_dphir(k, j, i));
+                }
+                if (k < nz) {
+                    const int km1 = (k > 0) ? (k - 1) : 0;
+                    const int kp1 = (k + 1 < nz) ? (k + 1) : (nz - 1);
+                    const Real c1h_k = r_c1h(k), c2h_k = r_c2h(k), rdnw_k = r_rdnw(k);
+                    const Real tc = r_tr(k, j, i);
+                    const Real fz = ((r_ww(k + 1, j, i) - r_wwr(k + 1, j, i)) * kHalf * (tc + r_tr(kp1, j, i)) -
+                                     (r_ww(k, j, i) - r_wwr(k, j, i)) * kHalf * (r_tr(km1, j, i) + tc)) * rdnw_k;
+                    const Real mf = r_mts(k, j, i) + dt_s * (r_rhs_fh(k, j, i) - fz);
+                    if (!is_last_sub) mt_save(k, j, i) = mf;
                     const Real inv_mh = kOne / mut_hyb(mut_n, c1h_k, c2h_k);
-                    const Real alb_k = alb(k, j, i);
-                    const Real al_k = (-rdnw_k * (ph_v(k + 1, j, i) - ph_v(k, j, i)) - (c1h_k * mu_n) * alb_k) * inv_mh;
+                    const Real t_k = mf * inv_mh;
+                    t_v(k, j, i) = t_k;
+
+                    const Real alb_k = r_alb(k, j, i);
+                    const Real al_k = (-rdnw_k * (r_ph_ro(k + 1, j, i) - r_ph_ro(k, j, i)) -
+                                       (c1h_k * r_mu_next(j, i)) * alb_k) * inv_mh;
+                    const Real alt_k = wrf_max(kMinAlt, alb_k + al_k);
+                    const Real theta = wrf_max(kMinTheta, t_k + kTBase);
+                    const Real eps = (theta * r_ats(k, j, i)) / alt_k - kOne;
+                    const Real pfac = (Kokkos::abs(eps) > kPowTol)
+                                          ? wrf_fast_pow_exp_log(kOne + eps, kGamma)
+                                          : pow_gamma_1p_poly(eps);
+                    p_eos_buf(k, j, i) = r_pfs(k, j, i) * pfac - r_pb(k, j, i);
+                }
+            });
+
+            // Kernel 2d: lean bank-conflict-free shared-memory Thomas solve for (w, ph)
+            using TeamPolicy = Kokkos::TeamPolicy<ExecSpace>;
+            using TeamMember = typename TeamPolicy::member_type;
+            using ScratchView2D = Kokkos::View<Real**, Kokkos::LayoutRight,
+                                               typename ExecSpace::scratch_memory_space,
+                                               Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+            constexpr int kTeamSize = 32;
+            const int n_cols = ny * nx;
+            const int n_teams = (n_cols + kTeamSize - 1) / kTeamSize;
+            const std::size_t shmem_bytes = 2 * ScratchView2D::shmem_size(nz, kTeamSize);
+            ConstRestrictView3D<Real> r_peos = p_eos_buf, r_rph = r_ph_buf;
+            TeamPolicy policy(n_teams, kTeamSize);
+            Kokkos::parallel_for(
+                "ac_thomas_smem_gpu",
+                policy.set_scratch_size(0, Kokkos::PerTeam(shmem_bytes)),
+                KOKKOS_LAMBDA(const TeamMember& team) {
+                    ScratchView2D c_prime(team.team_scratch(0), nz, kTeamSize);
+                    ScratchView2D d_prime(team.team_scratch(0), nz, kTeamSize);
+                    const int tid = team.team_rank();
+                    const int col = team.league_rank() * kTeamSize + tid;
+                    if (col >= n_cols) return;
+                    const int j = col / nx, i = col % nx;
+                    const Real mu_n = r_mu_next(j, i);
+                    const Real mut_n = r_mut_next(j, i);
+                    const Real w_bot = kHalf * (r_un(0, j, i) + r_un(0, j, i + 1)) * r_dhx(j, i) +
+                                       kHalf * (r_vn(0, j, i) + r_vn(0, j + 1, i)) * r_dhy(j, i);
+
+                    const int n_int = nz - 1;
+                    Real r_ph_lo = kZero;
+                    Real p_prev = kZero, k_prev = kZero, dp_prev = kZero;
+                    Real inv_mw_lo = kOne, qt_prev = kZero;
+                    Real inv_diag_prev = kOne, sup_prev = kZero, rhs_prev = kZero;
+
+                    for (int k = 0; k < nz; ++k) {
+                        const Real rdnw_k = r_rdnw(k);
+                        const Real r_ph_hi = r_rph(k + 1, j, i);
+                        const Real p_cur = r_peos(k, j, i);
+                        const Real c_k = r_cc(k, j, i);
+                        const Real k_cur = c_k * (-rdnw_k * dt_g_fp);
+                        const Real dp_cur = c_k * rdnw_k * (r_ph_hi - r_ph_lo);
+                        const Real qt_cur = r_qt(k, j, i);
+
+                        if (k >= 1 && k <= n_int) {
+                            const Real rdn_k = r_rdn(k);
+                            const Real qt_k = kHalf * (qt_prev + qt_cur);
+                            const Real inv_1pqt = kOne / (kOne + qt_k);
+                            const Real g_over = (kG * inv_mw_lo) * inv_1pqt;
+                            const Real neg_a = (dt_g_fp * rdn_k) * inv_mw_lo * inv_1pqt;
+                            const Real pgrad = g_over * ((p_cur - p_prev) * rdn_k - r_c1f(k) * mu_n) -
+                                               (kG * qt_k) * inv_1pqt;
+                            const Real sv = neg_a * k_prev;
+                            const Real spv = neg_a * k_cur;
+                            Real dv = kOne - sv - spv;
+                            Real rv = w_v(k, j, i) + dt_s * (r_wt(k, j, i) + pgrad) + neg_a * (dp_cur - dp_prev);
+                            if (k > 1) {
+                                const Real fac = sv * inv_diag_prev;
+                                dv -= fac * sup_prev;
+                                rv -= fac * rhs_prev;
+                            }
+                            inv_diag_prev = kOne / dv;
+                            c_prime(k, tid) = spv * inv_diag_prev;
+                            d_prime(k, tid) = rv * inv_diag_prev;
+                            sup_prev = spv;
+                            rhs_prev = rv;
+                        }
+
+                        r_ph_lo = r_ph_hi;
+                        p_prev = p_cur;
+                        k_prev = k_cur;
+                        dp_prev = dp_cur;
+                        inv_mw_lo = kOne / mut_hyb(mut_n, r_c1f(k + 1), r_c2f(k + 1));
+                        qt_prev = qt_cur;
+                    }
+
+                    Real w_above = kZero;
+                    for (int k = n_int; k >= 1; --k) {
+                        const Real wk = d_prime(k, tid) - ((k < n_int) ? (c_prime(k, tid) * w_above) : kZero);
+                        w_v(k, j, i) = wk;
+                        ph_v(k, j, i) += r_rph(k, j, i) + dt_g_fp * wk;
+                        w_above = wk;
+                    }
+                    w_v(0, j, i) = w_bot;
+                    w_v(nz, j, i) = kZero;
+                    ph_v(nz, j, i) += r_rph(nz, j, i);
+                });
+
+            // Kernel 2e: diagnostic refresh for (al, alt, p) when needed
+            if (need_diag_out) {
+                ConstRestrictView3D<Real> r_ph_new = ph_v, r_w_new = w_v;
+                parallel_for_3d("ac_diag_3d_gpu", 0, nz, 0, ny, 0, nx, KOKKOS_LAMBDA(int k, int j, int i) {
+                    const Real rdnw_k = r_rdnw(k), c1h_k = r_c1h(k), c2h_k = r_c2h(k);
+                    const Real inv_mh = kOne / mut_hyb(r_mut_next(j, i), c1h_k, c2h_k);
+                    const Real alb_k = r_alb(k, j, i);
+                    const Real al_k = (-rdnw_k * (r_ph_new(k + 1, j, i) - r_ph_new(k, j, i)) -
+                                       (c1h_k * r_mu_next(j, i)) * alb_k) * inv_mh;
                     al_v(k, j, i) = al_k;
                     alt_v(k, j, i) = wrf_max(kMinAlt, alb_k + al_k);
-                    const Real wlo = (k == 0) ? kZero : w_new[k];
-                    p_v(k, j, i) += c_coef(k, j, i) * rdnw_k * ((r_ph[k + 1] - r_ph[k]) + dt_g_fp * (w_new[k + 1] - wlo));
-                }
+                    const Real wlo = (k == 0) ? kZero : r_w_new(k, j, i);
+                    const Real whi = r_w_new(k + 1, j, i);
+                    p_v(k, j, i) = r_peos(k, j, i) +
+                                   r_cc(k, j, i) * rdnw_k * ((r_rph(k + 1, j, i) - r_rph(k, j, i)) + dt_g_fp * (whi - wlo));
+                });
             }
-        });
+        }
 #endif
 
         std::swap(mut_cur, mut_next);
