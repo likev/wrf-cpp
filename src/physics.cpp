@@ -53,6 +53,28 @@ constexpr double kEp2_d = kRd_d / kRv_d;
 constexpr double kTFreeze_d = 273.15;
 constexpr double kTHomFrz_d = 233.15;
 
+// Microphysics/cumulus internal precision: float on GPU f32 builds (Tesla T4 has 1:32 FP64:FP32),
+// double everywhere else (CPU OpenMP and GPU f64 builds unchanged).
+#if (defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || defined(KOKKOS_ENABLE_SYCL)) && defined(WRF_USE_FLOAT32)
+using MpReal = float;
+#else
+using MpReal = double;
+#endif
+
+constexpr MpReal kPi_m = static_cast<MpReal>(3.14159265358979323846);
+constexpr MpReal kG_m = static_cast<MpReal>(phys_const::g);
+constexpr MpReal kRd_m = static_cast<MpReal>(phys_const::Rd);
+constexpr MpReal kRv_m = static_cast<MpReal>(phys_const::Rv);
+constexpr MpReal kCp_m = static_cast<MpReal>(phys_const::Cp);
+constexpr MpReal kLv_m = static_cast<MpReal>(phys_const::Lv);
+constexpr MpReal kLf_m = static_cast<MpReal>(phys_const::Lf);
+constexpr MpReal kLs_m = kLv_m + kLf_m;
+constexpr MpReal kEp2_m = kRd_m / kRv_m;
+constexpr MpReal kTFreeze_m = static_cast<MpReal>(273.15);
+constexpr MpReal kTHomFrz_m = static_cast<MpReal>(233.15);
+constexpr MpReal kM0 = static_cast<MpReal>(0.0);
+constexpr MpReal kM1 = static_cast<MpReal>(1.0);
+
 struct SoilProps {
     Real smcmax;
     Real smcref;
@@ -73,6 +95,10 @@ KOKKOS_INLINE_FUNCTION Real clamp_r(Real x, Real lo, Real hi) noexcept {
 }
 
 KOKKOS_INLINE_FUNCTION double clamp_d(double x, double lo, double hi) noexcept {
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+
+KOKKOS_INLINE_FUNCTION MpReal clamp_m(MpReal x, MpReal lo, MpReal hi) noexcept {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
@@ -164,6 +190,29 @@ KOKKOS_INLINE_FUNCTION double qsat_from_es_d(double p, double es) noexcept {
     return clamp_d(kEp2_d * es / denom, 0.0, 0.25);
 }
 
+KOKKOS_INLINE_FUNCTION MpReal es_water_m(MpReal T) noexcept {
+    const MpReal Tc = clamp_m(T, static_cast<MpReal>(150.0), static_cast<MpReal>(380.0));
+    return static_cast<MpReal>(611.2) *
+           Kokkos::exp(static_cast<MpReal>(17.67) * (Tc - kTFreeze_m) / (Tc - static_cast<MpReal>(29.65)));
+}
+
+KOKKOS_INLINE_FUNCTION MpReal es_ice_m(MpReal T) noexcept {
+    const MpReal Tc = clamp_m(T, static_cast<MpReal>(130.0), static_cast<MpReal>(300.0));
+    return static_cast<MpReal>(611.2) *
+           Kokkos::exp(static_cast<MpReal>(21.8745584) * (Tc - kTFreeze_m) / (Tc - static_cast<MpReal>(7.66)));
+}
+
+KOKKOS_INLINE_FUNCTION MpReal liquid_fraction_m(MpReal T) noexcept {
+    if (T >= kTFreeze_m) return kM1;
+    if (T <= kTHomFrz_m) return kM0;
+    return (T - kTHomFrz_m) / (kTFreeze_m - kTHomFrz_m);
+}
+
+KOKKOS_INLINE_FUNCTION MpReal qsat_from_es_m(MpReal p, MpReal es) noexcept {
+    const MpReal denom = wrf_max(p - es, static_cast<MpReal>(0.1) * p);
+    return clamp_m(kEp2_m * es / denom, kM0, static_cast<MpReal>(0.25));
+}
+
 KOKKOS_INLINE_FUNCTION Real es_mix_fast(Real T) noexcept {
     if (T >= kTFreeze) return es_water(T);
     if (T <= kTHomFrz) return es_ice(T);
@@ -211,6 +260,8 @@ struct PhysViews {
     View3D<Real> sw_tend, lw_tend;
     View3D<Real> km_buf;
     View2D<Real> u0_buf, v0_buf;
+    View1D<int> mp_active_idx;
+    View1D<int> mp_count;
 
     static PhysViews from_state(DomainState& s) {
         s.ws.ensure_physics(s.nz, s.ny, s.nx);
@@ -245,6 +296,8 @@ struct PhysViews {
         pv.km_buf = s.ws.ph_km_buf.view();
         pv.u0_buf = s.ws.ph_u0_buf.view();
         pv.v0_buf = s.ws.ph_v0_buf.view();
+        pv.mp_active_idx = s.ws.ph_mp_active_idx.view();
+        pv.mp_count = s.ws.ph_mp_count.view();
         return pv;
     }
 };
@@ -267,14 +320,14 @@ KOKKOS_INLINE_FUNCTION Real cell_dm_v(const PhysViews& pv, int k, Real mut_ij) n
 
 KOKKOS_INLINE_FUNCTION Real cell_rho_v(const PhysViews& pv, int k, int j, int i, Real p, Real T, Real qv) noexcept {
     const Real r = pv.rho(k, j, i);
-    if (r > static_cast<Real>(1e-4) && Kokkos::isfinite(static_cast<double>(r))) return r;
+    if (r > static_cast<Real>(1e-4) && Kokkos::isfinite(r)) return r;
     const Real tv = wrf_max(static_cast<Real>(100.0), T * (kR1 + kEp1 * wrf_max(kR0, qv)));
     return wrf_max(static_cast<Real>(1e-4), p / (kRd * tv));
 }
 
 KOKKOS_INLINE_FUNCTION Real cell_dz_v(const PhysViews& pv, int k, int j, int i, Real dm_k, Real rho_k) noexcept {
     const Real dph = (pv.phb(k + 1, j, i) + pv.ph(k + 1, j, i)) - (pv.phb(k, j, i) + pv.ph(k, j, i));
-    if (dph > kR0 && Kokkos::isfinite(static_cast<double>(dph))) return dph * kInvG;
+    if (dph > kR0 && Kokkos::isfinite(dph)) return dph * kInvG;
     return wrf_max(kR1, dm_k / wrf_max(static_cast<Real>(1e-5), rho_k));
 }
 
@@ -297,10 +350,72 @@ struct ColStrip {
     Real th_new[kMaxNz * kVec];
     Real qv_new[kMaxNz * kVec];
 
-    double qr[kMaxNz], qi[kMaxNz], qs[kMaxNz], qg[kMaxNz];
-    double nr[kMaxNz], ni[kMaxNz], ns[kMaxNz], ng[kMaxNz];
-    double mass[kMaxNz], flux[kMaxNz], nmass[kMaxNz], nflux[kMaxNz];
-    double w_heat[kMaxNz], dq_cu[kMaxNz], dT_cu[kMaxNz];
+    MpReal qr[kMaxNz], qi[kMaxNz], qs[kMaxNz], qg[kMaxNz];
+    MpReal nr[kMaxNz], ni[kMaxNz], ns[kMaxNz], ng[kMaxNz];
+    MpReal mass[kMaxNz], flux[kMaxNz], nmass[kMaxNz], nflux[kMaxNz];
+    MpReal w_heat[kMaxNz], dq_cu[kMaxNz], dT_cu[kMaxNz];
+};
+
+/// Lean stack workspace for wind-only PBL tridiagonal solve (pbl_u / pbl_v).
+struct PblUvStrip {
+    Real dm[kMaxNz * kVec];
+    Real rho[kMaxNz * kVec];
+    Real z[kMaxNz * kVec];
+    Real th[kMaxNz * kVec];
+    Real gm[kMaxNz * kVec];
+    Real a[kMaxNz * kVec];
+    Real b[kMaxNz * kVec];
+    Real c[kMaxNz * kVec];
+    Real rhs[kMaxNz * kVec];
+    Real th_new[kMaxNz * kVec];
+};
+
+/// Lean stack workspace for GPU surface + scalar PBL kernel (no cumulus/microphysics arrays).
+struct SfcPblStrip {
+    Real p[kMaxNz * kVec];
+    Real pi[kMaxNz * kVec];
+    Real dm[kMaxNz * kVec];
+    Real rho[kMaxNz * kVec];
+    Real z[kMaxNz * kVec];
+    Real th[kMaxNz * kVec];
+    Real T[kMaxNz * kVec];
+    Real qv[kMaxNz * kVec];
+    Real gh[kMaxNz * kVec];
+    Real gm[kMaxNz * kVec];
+    Real a[kMaxNz * kVec];
+    Real b[kMaxNz * kVec];
+    Real c[kMaxNz * kVec];
+    Real rhs[kMaxNz * kVec];
+    Real th_new[kMaxNz * kVec];
+    Real qv_new[kMaxNz * kVec];
+};
+
+/// Lean stack workspace for GPU cumulus kernel (d01 only).
+struct CuStrip {
+    Real p[kMaxNz * kVec];
+    Real pi[kMaxNz * kVec];
+    Real dm[kMaxNz * kVec];
+    Real rho[kMaxNz * kVec];
+    Real z[kMaxNz * kVec];
+    Real th[kMaxNz * kVec];
+    Real T[kMaxNz * kVec];
+    Real qv[kMaxNz * kVec];
+    MpReal w_heat[kMaxNz], dq_cu[kMaxNz], dT_cu[kMaxNz];
+};
+
+/// Lean stack workspace for compacted GPU active-column microphysics kernel.
+struct MpStrip {
+    Real p[kMaxNz * kVec];
+    Real pi[kMaxNz * kVec];
+    Real dm[kMaxNz * kVec];
+    Real rho[kMaxNz * kVec];
+    Real z[kMaxNz * kVec];
+    Real th[kMaxNz * kVec];
+    Real T[kMaxNz * kVec];
+    Real qv[kMaxNz * kVec];
+    MpReal qr[kMaxNz], qi[kMaxNz], qs[kMaxNz], qg[kMaxNz];
+    MpReal nr[kMaxNz], ni[kMaxNz], ns[kMaxNz], ng[kMaxNz];
+    MpReal mass[kMaxNz], flux[kMaxNz], nmass[kMaxNz], nflux[kMaxNz];
 };
 
 KOKKOS_INLINE_FUNCTION void solve_tridiag_strip(int nz, int nv,
@@ -387,114 +502,114 @@ KOKKOS_INLINE_FUNCTION void diffuse_wind_strip_implicit(
     solve_tridiag_strip(nz, nv, a, b, c, rhs, u_out);
 }
 
-KOKKOS_INLINE_FUNCTION void enforce_psd_bounds(double qx, double& nx, double rho_x,
-                                               double d_min, double d_max, double d_def) noexcept {
-    if (qx <= 1.0e-12) { nx = 0.0; return; }
-    const double n_min = qx / (kPi_d * rho_x * d_max * d_max * d_max);
-    const double n_max = qx / (kPi_d * rho_x * d_min * d_min * d_min);
-    if (!(nx > 0.0) || !Kokkos::isfinite(nx)) {
-        nx = qx / (kPi_d * rho_x * d_def * d_def * d_def);
+KOKKOS_INLINE_FUNCTION void enforce_psd_bounds(MpReal qx, MpReal& nx, MpReal rho_x,
+                                               MpReal d_min, MpReal d_max, MpReal d_def) noexcept {
+    if (qx <= static_cast<MpReal>(1.0e-12)) { nx = static_cast<MpReal>(0.0); return; }
+    const MpReal n_min = qx / (kPi_m * rho_x * d_max * d_max * d_max);
+    const MpReal n_max = qx / (kPi_m * rho_x * d_min * d_min * d_min);
+    if (!(nx > static_cast<MpReal>(0.0)) || !Kokkos::isfinite(nx)) {
+        nx = qx / (kPi_m * rho_x * d_def * d_def * d_def);
     }
-    nx = clamp_d(nx, n_min, n_max);
+    nx = clamp_m(nx, n_min, n_max);
 }
 
-KOKKOS_INLINE_FUNCTION double compute_lambda_exp(double qx, double nx, double rho_x,
-                                                 double d_min, double d_max) noexcept {
-    const double lam_min = 1.0 / d_max;
-    const double lam_max = 1.0 / d_min;
-    if (qx <= 1.0e-12 || nx <= 0.0) return 1.0 / (0.5 * (d_min + d_max));
-    const double lam = Kokkos::cbrt(kPi_d * rho_x * nx / qx);
-    return clamp_d(lam, lam_min, lam_max);
+KOKKOS_INLINE_FUNCTION MpReal compute_lambda_exp(MpReal qx, MpReal nx, MpReal rho_x,
+                                                 MpReal d_min, MpReal d_max) noexcept {
+    const MpReal lam_min = static_cast<MpReal>(1.0) / d_max;
+    const MpReal lam_max = static_cast<MpReal>(1.0) / d_min;
+    if (qx <= static_cast<MpReal>(1.0e-12) || nx <= static_cast<MpReal>(0.0)) return static_cast<MpReal>(1.0) / (static_cast<MpReal>(0.5) * (d_min + d_max));
+    const MpReal lam = Kokkos::cbrt(kPi_m * rho_x * nx / qx);
+    return clamp_m(lam, lam_min, lam_max);
 }
 
-KOKKOS_INLINE_FUNCTION double vm_rain(double rho, double qr, double nr) noexcept {
-    if (qr <= 1.0e-12) return 0.0;
-    const double lam = compute_lambda_exp(qr, nr, 1000.0, 50.0e-6, 3.5e-3);
-    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
-    return clamp_d(841.99667 * 1.9386 * Kokkos::pow(lam, -0.8) * rho_fac, 0.0, 9.5);
+KOKKOS_INLINE_FUNCTION MpReal vm_rain(MpReal rho, MpReal qr, MpReal nr) noexcept {
+    if (qr <= static_cast<MpReal>(1.0e-12)) return static_cast<MpReal>(0.0);
+    const MpReal lam = compute_lambda_exp(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3));
+    const MpReal rho_fac = Kokkos::sqrt(static_cast<MpReal>(1.2) / wrf_max(static_cast<MpReal>(0.05), rho));
+    return clamp_m(static_cast<MpReal>(841.99667) * static_cast<MpReal>(1.9386) * Kokkos::pow(lam, -static_cast<MpReal>(0.8)) * rho_fac, static_cast<MpReal>(0.0), static_cast<MpReal>(9.5));
 }
 
-KOKKOS_INLINE_FUNCTION double vm_ice(double rho, double qi, double ni) noexcept {
-    if (qi <= 1.0e-12) return 0.0;
-    const double lam = compute_lambda_exp(qi, ni, 500.0, 10.0e-6, 300.0e-6);
-    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
-    const double d_m = clamp_d(1.0 / lam, 10.0e-6, 300.0e-6);
-    return clamp_d(700.0 * d_m * rho_fac, 0.0, 1.2);
+KOKKOS_INLINE_FUNCTION MpReal vm_ice(MpReal rho, MpReal qi, MpReal ni) noexcept {
+    if (qi <= static_cast<MpReal>(1.0e-12)) return static_cast<MpReal>(0.0);
+    const MpReal lam = compute_lambda_exp(qi, ni, static_cast<MpReal>(500.0), static_cast<MpReal>(10.0e-6), static_cast<MpReal>(300.0e-6));
+    const MpReal rho_fac = Kokkos::sqrt(static_cast<MpReal>(1.2) / wrf_max(static_cast<MpReal>(0.05), rho));
+    const MpReal d_m = clamp_m(static_cast<MpReal>(1.0) / lam, static_cast<MpReal>(10.0e-6), static_cast<MpReal>(300.0e-6));
+    return clamp_m(static_cast<MpReal>(700.0) * d_m * rho_fac, static_cast<MpReal>(0.0), static_cast<MpReal>(1.2));
 }
 
-KOKKOS_INLINE_FUNCTION double vm_snow(double rho, double qs, double ns) noexcept {
-    if (qs <= 1.0e-12) return 0.0;
-    const double lam = compute_lambda_exp(qs, ns, 100.0, 100.0e-6, 6.0e-3);
-    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
-    return clamp_d(11.72 * 1.67 * Kokkos::pow(lam, -0.41) * rho_fac, 0.0, 2.0);
+KOKKOS_INLINE_FUNCTION MpReal vm_snow(MpReal rho, MpReal qs, MpReal ns) noexcept {
+    if (qs <= static_cast<MpReal>(1.0e-12)) return static_cast<MpReal>(0.0);
+    const MpReal lam = compute_lambda_exp(qs, ns, static_cast<MpReal>(100.0), static_cast<MpReal>(100.0e-6), static_cast<MpReal>(6.0e-3));
+    const MpReal rho_fac = Kokkos::sqrt(static_cast<MpReal>(1.2) / wrf_max(static_cast<MpReal>(0.05), rho));
+    return clamp_m(static_cast<MpReal>(11.72) * static_cast<MpReal>(1.67) * Kokkos::pow(lam, -static_cast<MpReal>(0.41)) * rho_fac, static_cast<MpReal>(0.0), static_cast<MpReal>(2.0));
 }
 
-KOKKOS_INLINE_FUNCTION double vm_graupel(double rho, double qg, double ng) noexcept {
-    if (qg <= 1.0e-12) return 0.0;
-    const double lam = compute_lambda_exp(qg, ng, 400.0, 150.0e-6, 8.0e-3);
-    const double rho_fac = Kokkos::sqrt(1.2 / wrf_max(0.05, rho));
-    return clamp_d(19.3 * 1.60 * Kokkos::pow(lam, -0.37) * rho_fac, 0.0, 10.0);
+KOKKOS_INLINE_FUNCTION MpReal vm_graupel(MpReal rho, MpReal qg, MpReal ng) noexcept {
+    if (qg <= static_cast<MpReal>(1.0e-12)) return static_cast<MpReal>(0.0);
+    const MpReal lam = compute_lambda_exp(qg, ng, static_cast<MpReal>(400.0), static_cast<MpReal>(150.0e-6), static_cast<MpReal>(8.0e-3));
+    const MpReal rho_fac = Kokkos::sqrt(static_cast<MpReal>(1.2) / wrf_max(static_cast<MpReal>(0.05), rho));
+    return clamp_m(static_cast<MpReal>(19.3) * static_cast<MpReal>(1.60) * Kokkos::pow(lam, -static_cast<MpReal>(0.37)) * rho_fac, static_cast<MpReal>(0.0), static_cast<MpReal>(10.0));
 }
 
 template <typename MassSpeedFn>
-KOKKOS_INLINE_FUNCTION double sediment_species_2m(
-    int nz, double dt, const Real* dm_strided, const Real* rho_strided, int v_off,
-    double* q, double* n, double* mass, double* flux, double* nmass, double* nflux,
-    double rho_x, double d_min, double d_max, double d_def,
-    double num_speed_ratio, MassSpeedFn&& vm_fn) noexcept {
-    double max_cfl = 0.0;
+KOKKOS_INLINE_FUNCTION MpReal sediment_species_2m(
+    int nz, MpReal dt, const Real* dm_strided, const Real* rho_strided, int v_off,
+    MpReal* q, MpReal* n, MpReal* mass, MpReal* flux, MpReal* nmass, MpReal* nflux,
+    MpReal rho_x, MpReal d_min, MpReal d_max, MpReal d_def,
+    MpReal num_speed_ratio, MassSpeedFn&& vm_fn) noexcept {
+    MpReal max_cfl = static_cast<MpReal>(0.0);
     bool any_active = false;
     for (int k = 0; k < nz; ++k) {
-        const double qk = q[k];
-        const double dmk = static_cast<double>(dm_strided[k * kVec + v_off]);
-        const double rk = static_cast<double>(rho_strided[k * kVec + v_off]);
-        if (qk > 1.0e-12) {
+        const MpReal qk = q[k];
+        const MpReal dmk = static_cast<MpReal>(dm_strided[k * kVec + v_off]);
+        const MpReal rk = static_cast<MpReal>(rho_strided[k * kVec + v_off]);
+        if (qk > static_cast<MpReal>(1.0e-12)) {
             any_active = true;
             enforce_psd_bounds(qk, n[k], rho_x, d_min, d_max, d_def);
-            const double vk = vm_fn(rk, qk, n[k]);
-            const double dz_eff = wrf_max(1.0, dmk / wrf_max(1.0e-5, rk));
-            const double cfl = vk * dt / dz_eff;
+            const MpReal vk = vm_fn(rk, qk, n[k]);
+            const MpReal dz_eff = wrf_max(static_cast<MpReal>(1.0), dmk / wrf_max(static_cast<MpReal>(1.0e-5), rk));
+            const MpReal cfl = vk * dt / dz_eff;
             if (cfl > max_cfl) max_cfl = cfl;
         } else {
-            n[k] = 0.0;
+            n[k] = static_cast<MpReal>(0.0);
         }
         mass[k] = dmk * qk;
         nmass[k] = dmk * n[k];
     }
-    if (!any_active || max_cfl <= 0.0) return 0.0;
+    if (!any_active || max_cfl <= static_cast<MpReal>(0.0)) return static_cast<MpReal>(0.0);
 
-    int n_sub = static_cast<int>(Kokkos::ceil(max_cfl / 0.5));
+    int n_sub = static_cast<int>(Kokkos::ceil(max_cfl / static_cast<MpReal>(0.5)));
     if (n_sub < 1) n_sub = 1;
     if (n_sub > 32) n_sub = 32;
-    const double dts = dt / static_cast<double>(n_sub);
+    const MpReal dts = dt / static_cast<MpReal>(n_sub);
 
-    double precip_mm = 0.0;
+    MpReal precip_mm = static_cast<MpReal>(0.0);
     for (int sub = 0; sub < n_sub; ++sub) {
         for (int k = 0; k < nz; ++k) {
-            const double mk = mass[k];
-            if (mk <= 0.0) { flux[k] = 0.0; nflux[k] = 0.0; continue; }
-            const double dmk = static_cast<double>(dm_strided[k * kVec + v_off]);
-            const double rk = static_cast<double>(rho_strided[k * kVec + v_off]);
-            const double qk = mk / dmk;
-            const double nk = nmass[k] / dmk;
-            const double vm = (qk > 1.0e-12) ? vm_fn(rk, qk, nk) : 0.0;
-            const double vn = vm * num_speed_ratio;
-            const double dz_eff = wrf_max(1.0, dmk / wrf_max(1.0e-5, rk));
-            flux[k] = mk * clamp_d(vm * dts / dz_eff, 0.0, 1.0);
-            nflux[k] = nmass[k] * clamp_d(vn * dts / dz_eff, 0.0, 1.0);
+            const MpReal mk = mass[k];
+            if (mk <= static_cast<MpReal>(0.0)) { flux[k] = static_cast<MpReal>(0.0); nflux[k] = static_cast<MpReal>(0.0); continue; }
+            const MpReal dmk = static_cast<MpReal>(dm_strided[k * kVec + v_off]);
+            const MpReal rk = static_cast<MpReal>(rho_strided[k * kVec + v_off]);
+            const MpReal qk = mk / dmk;
+            const MpReal nk = nmass[k] / dmk;
+            const MpReal vm = (qk > static_cast<MpReal>(1.0e-12)) ? vm_fn(rk, qk, nk) : static_cast<MpReal>(0.0);
+            const MpReal vn = vm * num_speed_ratio;
+            const MpReal dz_eff = wrf_max(static_cast<MpReal>(1.0), dmk / wrf_max(static_cast<MpReal>(1.0e-5), rk));
+            flux[k] = mk * clamp_m(vm * dts / dz_eff, static_cast<MpReal>(0.0), static_cast<MpReal>(1.0));
+            nflux[k] = nmass[k] * clamp_m(vn * dts / dz_eff, static_cast<MpReal>(0.0), static_cast<MpReal>(1.0));
         }
         precip_mm += flux[0];
         for (int k = 0; k < nz; ++k) {
-            const double in_m = (k + 1 < nz) ? flux[k + 1] : 0.0;
-            const double in_n = (k + 1 < nz) ? nflux[k + 1] : 0.0;
-            const double m_new = mass[k] - flux[k] + in_m;
-            const double n_new = nmass[k] - nflux[k] + in_n;
-            mass[k] = m_new > 0.0 ? m_new : 0.0;
-            nmass[k] = n_new > 0.0 ? n_new : 0.0;
+            const MpReal in_m = (k + 1 < nz) ? flux[k + 1] : static_cast<MpReal>(0.0);
+            const MpReal in_n = (k + 1 < nz) ? nflux[k + 1] : static_cast<MpReal>(0.0);
+            const MpReal m_new = mass[k] - flux[k] + in_m;
+            const MpReal n_new = nmass[k] - nflux[k] + in_n;
+            mass[k] = m_new > static_cast<MpReal>(0.0) ? m_new : static_cast<MpReal>(0.0);
+            nmass[k] = n_new > static_cast<MpReal>(0.0) ? n_new : static_cast<MpReal>(0.0);
         }
     }
     for (int k = 0; k < nz; ++k) {
-        const double dmk = static_cast<double>(dm_strided[k * kVec + v_off]);
+        const MpReal dmk = static_cast<MpReal>(dm_strided[k * kVec + v_off]);
         q[k] = mass[k] / dmk;
         n[k] = nmass[k] / dmk;
         enforce_psd_bounds(q[k], n[k], rho_x, d_min, d_max, d_def);
@@ -562,8 +677,9 @@ KOKKOS_INLINE_FUNCTION void solve_soil_moist_4layer(
     }
 }
 
+template <typename StripT>
 KOKKOS_INLINE_FUNCTION void load_strip_thermo(
-    const PhysViews& pv, int j, int i0, int nv, Real dt_rad_apply, ColStrip& cs) noexcept {
+    const PhysViews& pv, int j, int i0, int nv, Real dt_rad_apply, StripT& cs) noexcept {
     const int nz = pv.nz;
     const Real* __restrict__ mut_r = &pv.mut(j, i0);
     const Real* __restrict__ mub_r = &pv.mub(j, i0);
@@ -836,8 +952,9 @@ KOKKOS_INLINE_FUNCTION void surface_and_soil_col(
     }
 }
 
+template <typename StripT>
 KOKKOS_INLINE_FUNCTION void pbl_mass_strip(
-    const PhysViews& pv, Real dt, int j, int i0, int nv, ColStrip& cs,
+    const PhysViews& pv, Real dt, int j, int i0, int nv, StripT& cs,
     const PhysicsTuning& tune) noexcept {
     const int nz = pv.nz;
     constexpr Real ri_crit = static_cast<Real>(0.25);
@@ -1009,449 +1126,451 @@ inline double gf_scale_factor(double dx, double dy) noexcept {
     return oms * oms;
 }
 
+template <typename StripT>
 KOKKOS_INLINE_FUNCTION void cumulus_col(
-    const PhysViews& pv, Real dt, int j, int i, int v_off, double scale_gf, ColStrip& cs) noexcept {
+    const PhysViews& pv, Real dt, int j, int i, int v_off, MpReal scale_gf, StripT& cs) noexcept {
     const int nz = pv.nz;
-    const double dt_d = static_cast<double>(dt);
+    const MpReal dt_d = static_cast<MpReal>(dt);
 
-    double dm_ml = 0.0, T_ml = 0.0, qv_ml = 0.0, z_ml = 0.0;
+    MpReal dm_ml = static_cast<MpReal>(0.0), T_ml = static_cast<MpReal>(0.0), qv_ml = static_cast<MpReal>(0.0), z_ml = static_cast<MpReal>(0.0);
     int k_ml_top = 0;
     for (int k = 0; k < nz; ++k) {
         const int idx = k * kVec + v_off;
-        const double zk = static_cast<double>(cs.z[idx]);
-        if (k > 0 && zk > 500.0) break;
-        const double dmk = static_cast<double>(cs.dm[idx]);
+        const MpReal zk = static_cast<MpReal>(cs.z[idx]);
+        if (k > 0 && zk > static_cast<MpReal>(500.0)) break;
+        const MpReal dmk = static_cast<MpReal>(cs.dm[idx]);
         dm_ml += dmk;
-        T_ml += dmk * static_cast<double>(cs.T[idx]);
-        qv_ml += dmk * static_cast<double>(cs.qv[idx]);
+        T_ml += dmk * static_cast<MpReal>(cs.T[idx]);
+        qv_ml += dmk * static_cast<MpReal>(cs.qv[idx]);
         z_ml += dmk * zk;
         k_ml_top = k;
     }
-    if (dm_ml <= 0.0) return;
+    if (dm_ml <= static_cast<MpReal>(0.0)) return;
     T_ml /= dm_ml; qv_ml /= dm_ml; z_ml /= dm_ml;
 
-    constexpr double eps_u = 2.0e-4;
-    double T_p = T_ml, qv_p = qv_ml, z_prev = z_ml;
+    constexpr MpReal eps_u = static_cast<MpReal>(2.0e-4);
+    MpReal T_p = T_ml, qv_p = qv_ml, z_prev = z_ml;
     int k_lcl = -1, k_lfc = -1, k_el = -1;
-    double cape = 0.0, cin = 0.0;
+    MpReal cape = static_cast<MpReal>(0.0), cin = static_cast<MpReal>(0.0);
 
-    double w_max_2km = 0.0;
+    MpReal w_max_2km = static_cast<MpReal>(0.0);
     for (int k = 0; k <= nz; ++k) {
-        if (k < nz && static_cast<double>(cs.z[k * kVec + v_off]) > 2000.0) break;
-        const double wk = static_cast<double>(pv.w(k, j, i));
+        if (k < nz && static_cast<MpReal>(cs.z[k * kVec + v_off]) > static_cast<MpReal>(2000.0)) break;
+        const MpReal wk = static_cast<MpReal>(pv.w(k, j, i));
         if (wk > w_max_2km) w_max_2km = wk;
     }
 
     for (int k = k_ml_top + 1; k < nz; ++k) {
         const int idx = k * kVec + v_off;
-        const double zk = static_cast<double>(cs.z[idx]);
-        const double dz_step = wrf_max(1.0, zk - z_prev);
+        const MpReal zk = static_cast<MpReal>(cs.z[idx]);
+        const MpReal dz_step = wrf_max(static_cast<MpReal>(1.0), zk - z_prev);
         z_prev = zk;
-        const double Te = static_cast<double>(cs.T[idx]);
-        const double qve = static_cast<double>(cs.qv[idx]);
-        const double pe = static_cast<double>(cs.p[idx]);
-        const double dzk = static_cast<double>(cell_dz_v(pv, k, j, i, cs.dm[idx], cs.rho[idx]));
+        const MpReal Te = static_cast<MpReal>(cs.T[idx]);
+        const MpReal qve = static_cast<MpReal>(cs.qv[idx]);
+        const MpReal pe = static_cast<MpReal>(cs.p[idx]);
+        const MpReal dzk = static_cast<MpReal>(cell_dz_v(pv, k, j, i, cs.dm[idx], cs.rho[idx]));
 
-        T_p -= (kG_d / kCp_d) * dz_step;
+        T_p -= (kG_m / kCp_m) * dz_step;
         if (k_lcl >= 0) {
-            const double mix = clamp_d(eps_u * dz_step, 0.0, 0.3);
-            T_p = (1.0 - mix) * T_p + mix * Te;
-            qv_p = (1.0 - mix) * qv_p + mix * qve;
+            const MpReal mix = clamp_m(eps_u * dz_step, static_cast<MpReal>(0.0), static_cast<MpReal>(0.3));
+            T_p = (static_cast<MpReal>(1.0) - mix) * T_p + mix * Te;
+            qv_p = (static_cast<MpReal>(1.0) - mix) * qv_p + mix * qve;
         }
-        if (T_p < 150.0) break;
+        if (T_p < static_cast<MpReal>(150.0)) break;
 
-        const double qvs_p = qsat_from_es_d(pe, es_water_d(T_p));
+        const MpReal qvs_p = qsat_from_es_m(pe, es_water_m(T_p));
         if (qv_p > qvs_p) {
             if (k_lcl < 0) k_lcl = k;
-            const double denom = 1.0 + (kLv_d * kLv_d * qvs_p) / (kCp_d * kRv_d * T_p * T_p);
-            const double cond = (qv_p - qvs_p) / denom;
-            qv_p = wrf_max(0.0, qv_p - cond);
-            T_p += (kLv_d / kCp_d) * cond;
+            const MpReal denom = static_cast<MpReal>(1.0) + (kLv_m * kLv_m * qvs_p) / (kCp_m * kRv_m * T_p * T_p);
+            const MpReal cond = (qv_p - qvs_p) / denom;
+            qv_p = wrf_max(static_cast<MpReal>(0.0), qv_p - cond);
+            T_p += (kLv_m / kCp_m) * cond;
         }
-        const double Tpv = T_p * (1.0 + 0.61 * qv_p);
-        const double Tev = Te * (1.0 + 0.61 * qve);
-        const double buoy = kG_d * (Tpv - Tev) / wrf_max(150.0, Tev);
+        const MpReal Tpv = T_p * (static_cast<MpReal>(1.0) + static_cast<MpReal>(0.61) * qv_p);
+        const MpReal Tev = Te * (static_cast<MpReal>(1.0) + static_cast<MpReal>(0.61) * qve);
+        const MpReal buoy = kG_m * (Tpv - Tev) / wrf_max(static_cast<MpReal>(150.0), Tev);
 
         if (k_lfc < 0) {
-            if (buoy > 0.0 && k_lcl >= 0) {
+            if (buoy > static_cast<MpReal>(0.0) && k_lcl >= 0) {
                 k_lfc = k; k_el = k; cape += buoy * dzk;
-            } else if (buoy < 0.0) {
+            } else if (buoy < static_cast<MpReal>(0.0)) {
                 cin += buoy * dzk;
             }
         } else {
-            if (buoy > 0.0) { cape += buoy * dzk; k_el = k; }
+            if (buoy > static_cast<MpReal>(0.0)) { cape += buoy * dzk; k_el = k; }
             else break;
         }
     }
 
     if (k_lcl < 0 || k_lfc < 0 || k_el <= k_lcl + 1) return;
-    const double z_lcl = static_cast<double>(cs.z[k_lcl * kVec + v_off]);
-    const double z_el = static_cast<double>(cs.z[k_el * kVec + v_off]);
-    const double pblh = static_cast<double>(pv.pblh(j, i));
+    const MpReal z_lcl = static_cast<MpReal>(cs.z[k_lcl * kVec + v_off]);
+    const MpReal z_el = static_cast<MpReal>(cs.z[k_el * kVec + v_off]);
+    const MpReal pblh = static_cast<MpReal>(pv.pblh(j, i));
 
-    if (cape < 300.0) return;
-    if (Kokkos::abs(cin) > 60.0) return;
-    if ((z_el - z_lcl) < 3500.0) return;
-    if (!(w_max_2km > 0.015 || pblh > 0.7 * z_lcl)) return;
+    if (cape < static_cast<MpReal>(300.0)) return;
+    if (Kokkos::abs(cin) > static_cast<MpReal>(60.0)) return;
+    if ((z_el - z_lcl) < static_cast<MpReal>(3500.0)) return;
+    if (!(w_max_2km > static_cast<MpReal>(0.015) || pblh > static_cast<MpReal>(0.7) * z_lcl)) return;
 
     const int k_mid = (k_lcl + k_el) / 2;
-    const double qvs_mid = wrf_max(1.0e-6, qsat_from_es_d(
-        static_cast<double>(cs.p[k_mid * kVec + v_off]),
-        es_water_d(static_cast<double>(cs.T[k_mid * kVec + v_off]))));
-    const double mid_subsat = clamp_d(1.0 - static_cast<double>(cs.qv[k_mid * kVec + v_off]) / qvs_mid, 0.0, 1.0);
-    const double eps_d = clamp_d(0.30 + 0.15 * mid_subsat, 0.30, 0.45);
-    const double adjust_frac = clamp_d((dt_d / 3000.0) * scale_gf * Kokkos::sqrt(cape / 1000.0), 0.0, 0.18);
+    const MpReal qvs_mid = wrf_max(static_cast<MpReal>(1.0e-6), qsat_from_es_m(
+        static_cast<MpReal>(cs.p[k_mid * kVec + v_off]),
+        es_water_m(static_cast<MpReal>(cs.T[k_mid * kVec + v_off]))));
+    const MpReal mid_subsat = clamp_m(static_cast<MpReal>(1.0) - static_cast<MpReal>(cs.qv[k_mid * kVec + v_off]) / qvs_mid, static_cast<MpReal>(0.0), static_cast<MpReal>(1.0));
+    const MpReal eps_d = clamp_m(static_cast<MpReal>(0.30) + static_cast<MpReal>(0.15) * mid_subsat, static_cast<MpReal>(0.30), static_cast<MpReal>(0.45));
+    const MpReal adjust_frac = clamp_m((dt_d / static_cast<MpReal>(3000.0)) * scale_gf * Kokkos::sqrt(cape / static_cast<MpReal>(1000.0)), static_cast<MpReal>(0.0), static_cast<MpReal>(0.18));
 
-    double updraft_cond_mass = 0.0, heat_w_sum = 0.0, sub_dm_sum = 0.0;
-    const double depth_k = static_cast<double>((k_el - k_lcl) > 1 ? (k_el - k_lcl) : 1);
-    for (int k = 0; k < nz; ++k) { cs.dq_cu[k] = 0.0; cs.dT_cu[k] = 0.0; cs.w_heat[k] = 0.0; }
+    MpReal updraft_cond_mass = static_cast<MpReal>(0.0), heat_w_sum = static_cast<MpReal>(0.0), sub_dm_sum = static_cast<MpReal>(0.0);
+    const MpReal depth_k = static_cast<MpReal>((k_el - k_lcl) > 1 ? (k_el - k_lcl) : 1);
+    for (int k = 0; k < nz; ++k) { cs.dq_cu[k] = static_cast<MpReal>(0.0); cs.dT_cu[k] = static_cast<MpReal>(0.0); cs.w_heat[k] = static_cast<MpReal>(0.0); }
 
     for (int k = 0; k <= k_el; ++k) {
         const int idx = k * kVec + v_off;
-        const double dmk = static_cast<double>(cs.dm[idx]);
-        const double qvk = static_cast<double>(cs.qv[idx]);
+        const MpReal dmk = static_cast<MpReal>(cs.dm[idx]);
+        const MpReal qvk = static_cast<MpReal>(cs.qv[idx]);
         if (k < k_lcl) {
             sub_dm_sum += dmk;
         } else {
-            const double qvs_e = qsat_from_es_d(static_cast<double>(cs.p[idx]),
-                                                es_water_d(static_cast<double>(cs.T[idx])));
-            const double excess = wrf_max(0.0, qvk - 0.65 * qvs_e);
-            const double dqv = -wrf_min(0.4 * qvk, adjust_frac * excess);
-            if (dqv < 0.0) { cs.dq_cu[k] = dqv; updraft_cond_mass += (-dqv) * dmk; }
-            const double wh = Kokkos::sin(kPi_d * static_cast<double>(k - k_lcl) / depth_k) * dmk;
+            const MpReal qvs_e = qsat_from_es_m(static_cast<MpReal>(cs.p[idx]),
+                                                es_water_m(static_cast<MpReal>(cs.T[idx])));
+            const MpReal excess = wrf_max(static_cast<MpReal>(0.0), qvk - static_cast<MpReal>(0.65) * qvs_e);
+            const MpReal dqv = -wrf_min(static_cast<MpReal>(0.4) * qvk, adjust_frac * excess);
+            if (dqv < static_cast<MpReal>(0.0)) { cs.dq_cu[k] = dqv; updraft_cond_mass += (-dqv) * dmk; }
+            const MpReal wh = Kokkos::sin(kPi_m * static_cast<MpReal>(k - k_lcl) / depth_k) * dmk;
             cs.w_heat[k] = wh;
             heat_w_sum += wh;
         }
     }
-    if (updraft_cond_mass <= 0.0 || heat_w_sum <= 0.0) return;
+    if (updraft_cond_mass <= static_cast<MpReal>(0.0) || heat_w_sum <= static_cast<MpReal>(0.0)) return;
 
-    const double dd_target_mass = (sub_dm_sum > 0.0) ? (eps_d * updraft_cond_mass) : 0.0;
-    double dd_actual_mass = 0.0;
-    if (dd_target_mass > 0.0) {
-        const double dq_dd_req = dd_target_mass / sub_dm_sum;
+    const MpReal dd_target_mass = (sub_dm_sum > static_cast<MpReal>(0.0)) ? (eps_d * updraft_cond_mass) : static_cast<MpReal>(0.0);
+    MpReal dd_actual_mass = static_cast<MpReal>(0.0);
+    if (dd_target_mass > static_cast<MpReal>(0.0)) {
+        const MpReal dq_dd_req = dd_target_mass / sub_dm_sum;
         for (int k = 0; k < k_lcl; ++k) {
             const int idx = k * kVec + v_off;
-            const double dmk = static_cast<double>(cs.dm[idx]);
-            const double qvk = static_cast<double>(cs.qv[idx]);
-            const double qvs_k = qsat_from_es_d(static_cast<double>(cs.p[idx]),
-                                                es_water_d(static_cast<double>(cs.T[idx])));
-            const double dq_dd = wrf_min(dq_dd_req, wrf_max(0.0, qvs_k - qvk) * 0.5);
+            const MpReal dmk = static_cast<MpReal>(cs.dm[idx]);
+            const MpReal qvk = static_cast<MpReal>(cs.qv[idx]);
+            const MpReal qvs_k = qsat_from_es_m(static_cast<MpReal>(cs.p[idx]),
+                                                es_water_m(static_cast<MpReal>(cs.T[idx])));
+            const MpReal dq_dd = wrf_min(dq_dd_req, wrf_max(static_cast<MpReal>(0.0), qvs_k - qvk) * static_cast<MpReal>(0.5));
             cs.dq_cu[k] += dq_dd;
-            cs.dT_cu[k] -= (kLv_d / kCp_d) * dq_dd;
+            cs.dT_cu[k] -= (kLv_m / kCp_m) * dq_dd;
             dd_actual_mass += dq_dd * dmk;
         }
     }
 
-    const double net_cond_mass = updraft_cond_mass - dd_actual_mass;
-    if (net_cond_mass <= 0.0) return;
+    const MpReal net_cond_mass = updraft_cond_mass - dd_actual_mass;
+    if (net_cond_mass <= static_cast<MpReal>(0.0)) return;
 
-    const double rainc_inc = 0.75 * net_cond_mass;
-    const double dqc_el = (net_cond_mass - rainc_inc) / static_cast<double>(cs.dm[k_el * kVec + v_off]);
-    const double total_up_heat = kLv_d * updraft_cond_mass;
-    const double inv_heat_w_sum = 1.0 / heat_w_sum;
+    const MpReal rainc_inc = static_cast<MpReal>(0.75) * net_cond_mass;
+    const MpReal dqc_el = (net_cond_mass - rainc_inc) / static_cast<MpReal>(cs.dm[k_el * kVec + v_off]);
+    const MpReal total_up_heat = kLv_m * updraft_cond_mass;
+    const MpReal inv_heat_w_sum = static_cast<MpReal>(1.0) / heat_w_sum;
     for (int k = k_lcl; k <= k_el; ++k) {
         cs.dT_cu[k] += (total_up_heat * (cs.w_heat[k] * inv_heat_w_sum)) /
-                       (kCp_d * static_cast<double>(cs.dm[k * kVec + v_off]));
+                       (kCp_m * static_cast<MpReal>(cs.dm[k * kVec + v_off]));
     }
 
-    const double inv_dt = 1.0 / dt_d;
+    const MpReal inv_dt = static_cast<MpReal>(1.0) / dt_d;
     for (int k = 0; k <= k_el; ++k) {
         const int idx = k * kVec + v_off;
-        const double qvn = wrf_max(0.0, static_cast<double>(cs.qv[idx]) + cs.dq_cu[k]);
-        const double dT_k = cs.dT_cu[k];
-        const double dth_k = dT_k / static_cast<double>(cs.pi[idx]);
-        const double th_n = static_cast<double>(cs.th[idx]) + dth_k;
-        const double T_n = static_cast<double>(cs.T[idx]) + dT_k;
+        const MpReal qvn = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(cs.qv[idx]) + cs.dq_cu[k]);
+        const MpReal dT_k = cs.dT_cu[k];
+        const MpReal dth_k = dT_k / static_cast<MpReal>(cs.pi[idx]);
+        const MpReal th_n = static_cast<MpReal>(cs.th[idx]) + dth_k;
+        const MpReal T_n = static_cast<MpReal>(cs.T[idx]) + dT_k;
         cs.qv[idx] = static_cast<Real>(qvn);
         cs.th[idx] = static_cast<Real>(th_n);
         cs.T[idx] = static_cast<Real>(T_n);
         pv.qv(k, j, i) = static_cast<Real>(qvn);
-        pv.t(k, j, i) = static_cast<Real>(th_n - static_cast<double>(kTBase));
+        pv.t(k, j, i) = static_cast<Real>(th_n - static_cast<MpReal>(kTBase));
         pv.temp(k, j, i) = static_cast<Real>(T_n);
         pv.cu_qv_tend(k, j, i) = static_cast<Real>(cs.dq_cu[k] * inv_dt);
         pv.cu_t_tend(k, j, i) = static_cast<Real>(dth_k * inv_dt);
     }
-    pv.qc(k_el, j, i) = static_cast<Real>(static_cast<double>(pv.qc(k_el, j, i)) + dqc_el);
+    pv.qc(k_el, j, i) = static_cast<Real>(static_cast<MpReal>(pv.qc(k_el, j, i)) + dqc_el);
     pv.cu_qc_tend(k_el, j, i) = static_cast<Real>(dqc_el * inv_dt);
-    pv.rainc(j, i) = static_cast<Real>(static_cast<double>(pv.rainc(j, i)) + rainc_inc);
+    pv.rainc(j, i) = static_cast<Real>(static_cast<MpReal>(pv.rainc(j, i)) + rainc_inc);
 }
 
+template <typename StripT>
 KOKKOS_INLINE_FUNCTION void microphysics_col_active(
     const PhysViews& pv, Real dt, int j, int i, int v_off,
-    ColStrip& cs, const PhysicsTuning& tune) noexcept {
+    StripT& cs, const PhysicsTuning& tune) noexcept {
     const int nz = pv.nz;
-    const double dt_d = static_cast<double>(dt);
-    const double kNc = wrf_max(1.0e6, static_cast<double>(tune.mp_nc));
-    const double kk_auto_coef = 1350.0 * Kokkos::pow(kNc * 1.0e-6, -1.79);
-    constexpr double r0_mass = (4.0 / 3.0) * kPi_d * 1000.0 * (25.0e-6 * 25.0e-6 * 25.0e-6);
-    constexpr double lv2_cprv = (kLv_d * kLv_d) / (kCp_d * kRv_d);
-    constexpr double ls2_cprv = (kLs_d * kLs_d) / (kCp_d * kRv_d);
+    const MpReal dt_d = static_cast<MpReal>(dt);
+    const MpReal kNc = wrf_max(static_cast<MpReal>(1.0e6), static_cast<MpReal>(tune.mp_nc));
+    const MpReal kk_auto_coef = static_cast<MpReal>(1350.0) * Kokkos::pow(kNc * static_cast<MpReal>(1.0e-6), -static_cast<MpReal>(1.79));
+    constexpr MpReal r0_mass = (static_cast<MpReal>(4.0) / static_cast<MpReal>(3.0)) * kPi_m * static_cast<MpReal>(1000.0) * (static_cast<MpReal>(25.0e-6) * static_cast<MpReal>(25.0e-6) * static_cast<MpReal>(25.0e-6));
+    constexpr MpReal lv2_cprv = (kLv_m * kLv_m) / (kCp_m * kRv_m);
+    constexpr MpReal ls2_cprv = (kLs_m * kLs_m) / (kCp_m * kRv_m);
 
     for (int k = 0; k < nz; ++k) {
         const int idx = k * kVec + v_off;
-        double qv = wrf_max(0.0, static_cast<double>(pv.qv(k, j, i)));
-        double qc = wrf_max(0.0, static_cast<double>(pv.qc(k, j, i)));
-        double qr = wrf_max(0.0, static_cast<double>(pv.qr(k, j, i)));
-        double qi = wrf_max(0.0, static_cast<double>(pv.qi(k, j, i)));
-        double qs = wrf_max(0.0, static_cast<double>(pv.qs(k, j, i)));
-        double qg = wrf_max(0.0, static_cast<double>(pv.qg(k, j, i)));
+        MpReal qv = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.qv(k, j, i)));
+        MpReal qc = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.qc(k, j, i)));
+        MpReal qr = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.qr(k, j, i)));
+        MpReal qi = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.qi(k, j, i)));
+        MpReal qs = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.qs(k, j, i)));
+        MpReal qg = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.qg(k, j, i)));
 
-        double nr = wrf_max(0.0, static_cast<double>(pv.nr(k, j, i)));
-        double ni = wrf_max(0.0, static_cast<double>(pv.ni(k, j, i)));
-        double ns = wrf_max(0.0, static_cast<double>(pv.ns(k, j, i)));
-        double ng = wrf_max(0.0, static_cast<double>(pv.ng(k, j, i)));
+        MpReal nr = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.nr(k, j, i)));
+        MpReal ni = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.ni(k, j, i)));
+        MpReal ns = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.ns(k, j, i)));
+        MpReal ng = wrf_max(static_cast<MpReal>(0.0), static_cast<MpReal>(pv.ng(k, j, i)));
 
-        enforce_psd_bounds(qr, nr, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3);
-        enforce_psd_bounds(qi, ni, 500.0, 10.0e-6, 300.0e-6, 50.0e-6);
-        enforce_psd_bounds(qs, ns, 100.0, 100.0e-6, 6.0e-3, 1.0e-3);
-        enforce_psd_bounds(qg, ng, 400.0, 150.0e-6, 8.0e-3, 1.5e-3);
+        enforce_psd_bounds(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3), static_cast<MpReal>(0.8e-3));
+        enforce_psd_bounds(qi, ni, static_cast<MpReal>(500.0), static_cast<MpReal>(10.0e-6), static_cast<MpReal>(300.0e-6), static_cast<MpReal>(50.0e-6));
+        enforce_psd_bounds(qs, ns, static_cast<MpReal>(100.0), static_cast<MpReal>(100.0e-6), static_cast<MpReal>(6.0e-3), static_cast<MpReal>(1.0e-3));
+        enforce_psd_bounds(qg, ng, static_cast<MpReal>(400.0), static_cast<MpReal>(150.0e-6), static_cast<MpReal>(8.0e-3), static_cast<MpReal>(1.5e-3));
 
-        const double qc0 = qc, qr0 = qr, qi0 = qi, qs0 = qs, qg0 = qg;
-        const double p_k = static_cast<double>(cs.p[idx]);
-        const double pi_k = static_cast<double>(cs.pi[idx]);
-        const double rho_k = wrf_max(0.05, static_cast<double>(cs.rho[idx]));
-        const double T_init = static_cast<double>(cs.T[idx]);
-        double T_cur = T_init;
+        const MpReal qc0 = qc, qr0 = qr, qi0 = qi, qs0 = qs, qg0 = qg;
+        const MpReal p_k = static_cast<MpReal>(cs.p[idx]);
+        const MpReal pi_k = static_cast<MpReal>(cs.pi[idx]);
+        const MpReal rho_k = wrf_max(static_cast<MpReal>(0.05), static_cast<MpReal>(cs.rho[idx]));
+        const MpReal T_init = static_cast<MpReal>(cs.T[idx]);
+        MpReal T_cur = T_init;
 
-        if (qc > 1.0e-12) {
-            const double dq_auto = clamp_d(kk_auto_coef * Kokkos::pow(qc, 2.47) * dt_d, 0.0, qc);
-            if (dq_auto > 0.0) { qc -= dq_auto; qr += dq_auto; nr += dq_auto / r0_mass; }
-            if (qr > 1.0e-12 && qc > 1.0e-12) {
-                const double dq_accr = clamp_d(67.0 * Kokkos::pow(qc * qr, 1.15) * dt_d, 0.0, qc);
+        if (qc > static_cast<MpReal>(1.0e-12)) {
+            const MpReal dq_auto = clamp_m(kk_auto_coef * Kokkos::pow(qc, static_cast<MpReal>(2.47)) * dt_d, static_cast<MpReal>(0.0), qc);
+            if (dq_auto > static_cast<MpReal>(0.0)) { qc -= dq_auto; qr += dq_auto; nr += dq_auto / r0_mass; }
+            if (qr > static_cast<MpReal>(1.0e-12) && qc > static_cast<MpReal>(1.0e-12)) {
+                const MpReal dq_accr = clamp_m(static_cast<MpReal>(67.0) * Kokkos::pow(qc * qr, static_cast<MpReal>(1.15)) * dt_d, static_cast<MpReal>(0.0), qc);
                 qc -= dq_accr; qr += dq_accr;
             }
         }
 
-        if (qr > 1.0e-12) {
-            enforce_psd_bounds(qr, nr, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3);
-            const double lam_r = compute_lambda_exp(qr, nr, 1000.0, 50.0e-6, 3.5e-3);
-            const double D_r = 1.0 / lam_r;
-            if (D_r > 1.4e-3) {
-                const double n_eq = qr / (kPi_d * 1000.0 * (1.4e-3 * 1.4e-3 * 1.4e-3));
-                nr += (n_eq - nr) * clamp_d(0.05 * dt_d, 0.0, 0.5);
-            } else if (nr > 1.0) {
-                nr *= (1.0 - clamp_d(2.0 * rho_k * qr * dt_d, 0.0, 0.15));
+        if (qr > static_cast<MpReal>(1.0e-12)) {
+            enforce_psd_bounds(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3), static_cast<MpReal>(0.8e-3));
+            const MpReal lam_r = compute_lambda_exp(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3));
+            const MpReal D_r = static_cast<MpReal>(1.0) / lam_r;
+            if (D_r > static_cast<MpReal>(1.4e-3)) {
+                const MpReal n_eq = qr / (kPi_m * static_cast<MpReal>(1000.0) * (static_cast<MpReal>(1.4e-3) * static_cast<MpReal>(1.4e-3) * static_cast<MpReal>(1.4e-3)));
+                nr += (n_eq - nr) * clamp_m(static_cast<MpReal>(0.05) * dt_d, static_cast<MpReal>(0.0), static_cast<MpReal>(0.5));
+            } else if (nr > static_cast<MpReal>(1.0)) {
+                nr *= (static_cast<MpReal>(1.0) - clamp_m(static_cast<MpReal>(2.0) * rho_k * qr * dt_d, static_cast<MpReal>(0.0), static_cast<MpReal>(0.15)));
             }
-            enforce_psd_bounds(qr, nr, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3);
+            enforce_psd_bounds(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3), static_cast<MpReal>(0.8e-3));
         }
 
-        if (T_cur <= kTHomFrz_d) {
-            if (qc > 0.0) { qi += qc; ni += kNc / rho_k; qc = 0.0; }
-            if (qr > 0.0) { qg += qr; ng += nr; qr = 0.0; nr = 0.0; }
-        } else if (T_cur < kTFreeze_d) {
-            const double dT_sup = kTFreeze_d - T_cur;
-            if (T_cur < 268.15) {
-                const double qvs_i = qsat_from_es_d(p_k, es_ice_d(T_cur));
+        if (T_cur <= kTHomFrz_m) {
+            if (qc > static_cast<MpReal>(0.0)) { qi += qc; ni += kNc / rho_k; qc = static_cast<MpReal>(0.0); }
+            if (qr > static_cast<MpReal>(0.0)) { qg += qr; ng += nr; qr = static_cast<MpReal>(0.0); nr = static_cast<MpReal>(0.0); }
+        } else if (T_cur < kTFreeze_m) {
+            const MpReal dT_sup = kTFreeze_m - T_cur;
+            if (T_cur < static_cast<MpReal>(268.15)) {
+                const MpReal qvs_i = qsat_from_es_m(p_k, es_ice_m(T_cur));
                 if (qv > qvs_i) {
-                    const double n_coop = wrf_min(5.0e5, 5.0 * Kokkos::exp(0.304 * wrf_min(dT_sup, 40.0))) / rho_k;
+                    const MpReal n_coop = wrf_min(static_cast<MpReal>(5.0e5), static_cast<MpReal>(5.0) * Kokkos::exp(static_cast<MpReal>(0.304) * wrf_min(dT_sup, static_cast<MpReal>(40.0)))) / rho_k;
                     if (ni < n_coop) {
-                        constexpr double m_nuc = kPi_d * 500.0 * (20.0e-6 * 20.0e-6 * 20.0e-6);
-                        const double dq_nuc = wrf_min(0.1 * (qv - qvs_i), (n_coop - ni) * m_nuc);
-                        if (dq_nuc > 0.0) { qv -= dq_nuc; qi += dq_nuc; ni += dq_nuc / m_nuc; }
+                        constexpr MpReal m_nuc = kPi_m * static_cast<MpReal>(500.0) * (static_cast<MpReal>(20.0e-6) * static_cast<MpReal>(20.0e-6) * static_cast<MpReal>(20.0e-6));
+                        const MpReal dq_nuc = wrf_min(static_cast<MpReal>(0.1) * (qv - qvs_i), (n_coop - ni) * m_nuc);
+                        if (dq_nuc > static_cast<MpReal>(0.0)) { qv -= dq_nuc; qi += dq_nuc; ni += dq_nuc / m_nuc; }
                     }
                 }
             }
-            if (qc > 1.0e-12) {
-                const double berg = (qi > 1.0e-12) ? (2.0e-4 * dt_d) : 0.0;
-                const double het = 1.0 - Kokkos::exp(-5.0e-5 * dT_sup * dt_d);
-                const double dq_frz_c = clamp_d(qc * wrf_min(1.0, het + berg), 0.0, qc);
-                if (dq_frz_c > 0.0) {
+            if (qc > static_cast<MpReal>(1.0e-12)) {
+                const MpReal berg = (qi > static_cast<MpReal>(1.0e-12)) ? (static_cast<MpReal>(2.0e-4) * dt_d) : static_cast<MpReal>(0.0);
+                const MpReal het = static_cast<MpReal>(1.0) - Kokkos::exp(-static_cast<MpReal>(5.0e-5) * dT_sup * dt_d);
+                const MpReal dq_frz_c = clamp_m(qc * wrf_min(static_cast<MpReal>(1.0), het + berg), static_cast<MpReal>(0.0), qc);
+                if (dq_frz_c > static_cast<MpReal>(0.0)) {
                     qc -= dq_frz_c; qi += dq_frz_c;
-                    ni += dq_frz_c / (kPi_d * 500.0 * (30.0e-6 * 30.0e-6 * 30.0e-6));
+                    ni += dq_frz_c / (kPi_m * static_cast<MpReal>(500.0) * (static_cast<MpReal>(30.0e-6) * static_cast<MpReal>(30.0e-6) * static_cast<MpReal>(30.0e-6)));
                 }
             }
-            if (qr > 1.0e-12) {
-                const double rate_frz_r = 1.0e-4 * (Kokkos::exp(0.35 * wrf_min(dT_sup, 40.0)) - 1.0);
-                const double dq_frz_r = clamp_d(qr * (1.0 - Kokkos::exp(-rate_frz_r * dt_d)), 0.0, qr);
-                const double dn_frz_r = nr * (dq_frz_r / qr);
-                qr -= dq_frz_r; nr = wrf_max(0.0, nr - dn_frz_r);
+            if (qr > static_cast<MpReal>(1.0e-12)) {
+                const MpReal rate_frz_r = static_cast<MpReal>(1.0e-4) * (Kokkos::exp(static_cast<MpReal>(0.35) * wrf_min(dT_sup, static_cast<MpReal>(40.0))) - static_cast<MpReal>(1.0));
+                const MpReal dq_frz_r = clamp_m(qr * (static_cast<MpReal>(1.0) - Kokkos::exp(-rate_frz_r * dt_d)), static_cast<MpReal>(0.0), qr);
+                const MpReal dn_frz_r = nr * (dq_frz_r / qr);
+                qr -= dq_frz_r; nr = wrf_max(static_cast<MpReal>(0.0), nr - dn_frz_r);
                 qg += dq_frz_r; ng += dn_frz_r;
             }
-            if (qs > 1.0e-12 && qc > 1.0e-12) {
-                const double dq_rim_s = clamp_d(1.5 * qc * Kokkos::pow(qs, 0.875) * dt_d, 0.0, qc);
+            if (qs > static_cast<MpReal>(1.0e-12) && qc > static_cast<MpReal>(1.0e-12)) {
+                const MpReal dq_rim_s = clamp_m(static_cast<MpReal>(1.5) * qc * Kokkos::pow(qs, static_cast<MpReal>(0.875)) * dt_d, static_cast<MpReal>(0.0), qc);
                 qc -= dq_rim_s;
-                if (qc > 5.0e-4) {
-                    qs += 0.5 * dq_rim_s; qg += 0.5 * dq_rim_s;
-                    ng += 0.5 * dq_rim_s / (kPi_d * 400.0 * 1.0e-9);
+                if (qc > static_cast<MpReal>(5.0e-4)) {
+                    qs += static_cast<MpReal>(0.5) * dq_rim_s; qg += static_cast<MpReal>(0.5) * dq_rim_s;
+                    ng += static_cast<MpReal>(0.5) * dq_rim_s / (kPi_m * static_cast<MpReal>(400.0) * static_cast<MpReal>(1.0e-9));
                 } else {
                     qs += dq_rim_s;
                 }
             }
-            if (qg > 1.0e-12 && qc > 1.0e-12) {
-                const double dq_rim_g = clamp_d(2.0 * qc * Kokkos::pow(qg, 0.875) * dt_d, 0.0, qc);
+            if (qg > static_cast<MpReal>(1.0e-12) && qc > static_cast<MpReal>(1.0e-12)) {
+                const MpReal dq_rim_g = clamp_m(static_cast<MpReal>(2.0) * qc * Kokkos::pow(qg, static_cast<MpReal>(0.875)) * dt_d, static_cast<MpReal>(0.0), qc);
                 qc -= dq_rim_g; qg += dq_rim_g;
             }
-            if (qs > 1.0e-12 && qr > 1.0e-12) {
-                const double dq_rcol_s = clamp_d(2.0 * qr * Kokkos::pow(qs, 0.8) * dt_d, 0.0, qr);
-                const double dn_rcol_s = nr * (dq_rcol_s / qr);
-                qr -= dq_rcol_s; nr = wrf_max(0.0, nr - dn_rcol_s);
+            if (qs > static_cast<MpReal>(1.0e-12) && qr > static_cast<MpReal>(1.0e-12)) {
+                const MpReal dq_rcol_s = clamp_m(static_cast<MpReal>(2.0) * qr * Kokkos::pow(qs, static_cast<MpReal>(0.8)) * dt_d, static_cast<MpReal>(0.0), qr);
+                const MpReal dn_rcol_s = nr * (dq_rcol_s / qr);
+                qr -= dq_rcol_s; nr = wrf_max(static_cast<MpReal>(0.0), nr - dn_rcol_s);
                 qg += dq_rcol_s; ng += dn_rcol_s;
             }
-            if (qg > 1.0e-12 && qr > 1.0e-12) {
-                const double dq_rcol_g = clamp_d(1.5 * qr * Kokkos::pow(qg, 0.8) * dt_d, 0.0, qr);
-                const double dn_rcol_g = nr * (dq_rcol_g / qr);
-                qr -= dq_rcol_g; nr = wrf_max(0.0, nr - dn_rcol_g);
+            if (qg > static_cast<MpReal>(1.0e-12) && qr > static_cast<MpReal>(1.0e-12)) {
+                const MpReal dq_rcol_g = clamp_m(static_cast<MpReal>(1.5) * qr * Kokkos::pow(qg, static_cast<MpReal>(0.8)) * dt_d, static_cast<MpReal>(0.0), qr);
+                const MpReal dn_rcol_g = nr * (dq_rcol_g / qr);
+                qr -= dq_rcol_g; nr = wrf_max(static_cast<MpReal>(0.0), nr - dn_rcol_g);
                 qg += dq_rcol_g;
             }
-            if (qi > 1.0e-4) {
-                const double dq_iauto = clamp_d(1.0e-3 * (qi - 1.0e-4) * dt_d, 0.0, qi);
-                const double frac_i = dq_iauto / qi;
-                const double dn_iauto = ni * frac_i * 0.5;
-                qi -= dq_iauto; ni = wrf_max(0.0, ni * (1.0 - frac_i));
+            if (qi > static_cast<MpReal>(1.0e-4)) {
+                const MpReal dq_iauto = clamp_m(static_cast<MpReal>(1.0e-3) * (qi - static_cast<MpReal>(1.0e-4)) * dt_d, static_cast<MpReal>(0.0), qi);
+                const MpReal frac_i = dq_iauto / qi;
+                const MpReal dn_iauto = ni * frac_i * static_cast<MpReal>(0.5);
+                qi -= dq_iauto; ni = wrf_max(static_cast<MpReal>(0.0), ni * (static_cast<MpReal>(1.0) - frac_i));
                 qs += dq_iauto; ns += dn_iauto;
             }
-            if (qs > 1.0e-12 && qi > 1.0e-12) {
-                const double dq_icol_s = clamp_d(qi * Kokkos::pow(qs, 0.8) * dt_d, 0.0, qi);
-                const double dn_icol_s = ni * (dq_icol_s / qi);
-                qi -= dq_icol_s; ni = wrf_max(0.0, ni - dn_icol_s);
+            if (qs > static_cast<MpReal>(1.0e-12) && qi > static_cast<MpReal>(1.0e-12)) {
+                const MpReal dq_icol_s = clamp_m(qi * Kokkos::pow(qs, static_cast<MpReal>(0.8)) * dt_d, static_cast<MpReal>(0.0), qi);
+                const MpReal dn_icol_s = ni * (dq_icol_s / qi);
+                qi -= dq_icol_s; ni = wrf_max(static_cast<MpReal>(0.0), ni - dn_icol_s);
                 qs += dq_icol_s;
             }
-            T_cur = T_init + (kLv_d * ((qc + qr) - (qc0 + qr0)) +
-                              kLs_d * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_d;
+            T_cur = T_init + (kLv_m * ((qc + qr) - (qc0 + qr0)) +
+                              kLs_m * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_m;
         } else {
-            double rem_mlt = kCp_d * (T_cur - kTFreeze_d) / kLf_d;
-            const double dT_warm = T_cur - kTFreeze_d;
-            if (qi > 1.0e-12 && rem_mlt > 0.0) {
-                const double dq = wrf_min(wrf_min(qi, qi * wrf_min(1.0, 0.05 * dT_warm * dt_d)), rem_mlt);
-                const double frac = dq / qi;
-                qi -= dq; ni = wrf_max(0.0, ni * (1.0 - frac)); qc += dq; rem_mlt -= dq;
+            MpReal rem_mlt = kCp_m * (T_cur - kTFreeze_m) / kLf_m;
+            const MpReal dT_warm = T_cur - kTFreeze_m;
+            if (qi > static_cast<MpReal>(1.0e-12) && rem_mlt > static_cast<MpReal>(0.0)) {
+                const MpReal dq = wrf_min(wrf_min(qi, qi * wrf_min(static_cast<MpReal>(1.0), static_cast<MpReal>(0.05) * dT_warm * dt_d)), rem_mlt);
+                const MpReal frac = dq / qi;
+                qi -= dq; ni = wrf_max(static_cast<MpReal>(0.0), ni * (static_cast<MpReal>(1.0) - frac)); qc += dq; rem_mlt -= dq;
             }
-            if (qs > 1.0e-12 && rem_mlt > 0.0) {
-                const double dq = wrf_min(wrf_min(qs, qs * wrf_min(1.0, 0.004 * dT_warm * dt_d)), rem_mlt);
-                const double dn = ns * (dq / qs);
-                qs -= dq; ns = wrf_max(0.0, ns - dn); qr += dq; nr += dn; rem_mlt -= dq;
+            if (qs > static_cast<MpReal>(1.0e-12) && rem_mlt > static_cast<MpReal>(0.0)) {
+                const MpReal dq = wrf_min(wrf_min(qs, qs * wrf_min(static_cast<MpReal>(1.0), static_cast<MpReal>(0.004) * dT_warm * dt_d)), rem_mlt);
+                const MpReal dn = ns * (dq / qs);
+                qs -= dq; ns = wrf_max(static_cast<MpReal>(0.0), ns - dn); qr += dq; nr += dn; rem_mlt -= dq;
             }
-            if (qg > 1.0e-12 && rem_mlt > 0.0) {
-                const double dq = wrf_min(wrf_min(qg, qg * wrf_min(1.0, 0.003 * dT_warm * dt_d)), rem_mlt);
-                const double dn = ng * (dq / qg);
-                qg -= dq; ng = wrf_max(0.0, ng - dn); qr += dq; nr += dn; rem_mlt -= dq;
+            if (qg > static_cast<MpReal>(1.0e-12) && rem_mlt > static_cast<MpReal>(0.0)) {
+                const MpReal dq = wrf_min(wrf_min(qg, qg * wrf_min(static_cast<MpReal>(1.0), static_cast<MpReal>(0.003) * dT_warm * dt_d)), rem_mlt);
+                const MpReal dn = ng * (dq / qg);
+                qg -= dq; ng = wrf_max(static_cast<MpReal>(0.0), ng - dn); qr += dq; nr += dn; rem_mlt -= dq;
             }
-            T_cur = T_init + (kLv_d * ((qc + qr) - (qc0 + qr0)) +
-                              kLs_d * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_d;
+            T_cur = T_init + (kLv_m * ((qc + qr) - (qc0 + qr0)) +
+                              kLs_m * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_m;
         }
 
-        if (qr > 1.0e-12) {
-            enforce_psd_bounds(qr, nr, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3);
-            const double qvs_w = qsat_from_es_d(p_k, es_water_d(T_cur));
+        if (qr > static_cast<MpReal>(1.0e-12)) {
+            enforce_psd_bounds(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3), static_cast<MpReal>(0.8e-3));
+            const MpReal qvs_w = qsat_from_es_m(p_k, es_water_m(T_cur));
             if (qv < qvs_w) {
-                const double S = qv / qvs_w - 1.0;
-                const double t_ratio = T_cur / 273.15;
-                const double p_ratio = 101325.0 / wrf_max(100.0, p_k);
-                constexpr double K_a = 0.024;
-                const double D_v = 2.11e-5 * Kokkos::pow(t_ratio, 1.94) * p_ratio;
-                const double nu_a = 1.328e-5 * Kokkos::pow(t_ratio, 1.75) * p_ratio;
-                const double Sc = nu_a / D_v;
-                const double AB = (kLv_d * kLv_d) / (K_a * kRv_d * T_cur * T_cur) +
-                                  1.0 / wrf_max(1.0e-12, rho_k * qvs_w * D_v);
-                const double lam_r = compute_lambda_exp(qr, nr, 1000.0, 50.0e-6, 3.5e-3);
-                const double N_0r = rho_k * nr * lam_r;
-                const double rho_fac = Kokkos::sqrt(1.2 / rho_k);
-                const double f_v = 2.0 * kPi_d * N_0r *
-                    (0.78 / (lam_r * lam_r) +
-                     0.31 * Kokkos::cbrt(Sc) * Kokkos::sqrt(841.99667 * rho_fac / nu_a) * 1.827355 /
-                         Kokkos::pow(lam_r, 2.9));
-                const double dq_wb = wrf_max(0.0, qvs_w - qv) * 0.9 / (1.0 + lv2_cprv * qvs_w / (T_cur * T_cur));
-                const double dq_evap_r = wrf_min(
+                const MpReal S = qv / qvs_w - static_cast<MpReal>(1.0);
+                const MpReal t_ratio = T_cur / static_cast<MpReal>(273.15);
+                const MpReal p_ratio = static_cast<MpReal>(101325.0) / wrf_max(static_cast<MpReal>(100.0), p_k);
+                constexpr MpReal K_a = static_cast<MpReal>(0.024);
+                const MpReal D_v = static_cast<MpReal>(2.11e-5) * Kokkos::pow(t_ratio, static_cast<MpReal>(1.94)) * p_ratio;
+                const MpReal nu_a = static_cast<MpReal>(1.328e-5) * Kokkos::pow(t_ratio, static_cast<MpReal>(1.75)) * p_ratio;
+                const MpReal Sc = nu_a / D_v;
+                const MpReal AB = (kLv_m * kLv_m) / (K_a * kRv_m * T_cur * T_cur) +
+                                  static_cast<MpReal>(1.0) / wrf_max(static_cast<MpReal>(1.0e-12), rho_k * qvs_w * D_v);
+                const MpReal lam_r = compute_lambda_exp(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3));
+                const MpReal N_0r = rho_k * nr * lam_r;
+                const MpReal rho_fac = Kokkos::sqrt(static_cast<MpReal>(1.2) / rho_k);
+                const MpReal f_v = static_cast<MpReal>(2.0) * kPi_m * N_0r *
+                    (static_cast<MpReal>(0.78) / (lam_r * lam_r) +
+                     static_cast<MpReal>(0.31) * Kokkos::cbrt(Sc) * Kokkos::sqrt(static_cast<MpReal>(841.99667) * rho_fac / nu_a) * static_cast<MpReal>(1.827355) /
+                         Kokkos::pow(lam_r, static_cast<MpReal>(2.9)));
+                const MpReal dq_wb = wrf_max(static_cast<MpReal>(0.0), qvs_w - qv) * static_cast<MpReal>(0.9) / (static_cast<MpReal>(1.0) + lv2_cprv * qvs_w / (T_cur * T_cur));
+                const MpReal dq_evap_r = wrf_min(
                     wrf_min(qr, dq_wb),
-                    (-S) * f_v / (rho_k * AB) * dt_d * static_cast<double>(tune.evap_scale));
-                if (dq_evap_r > 0.0) {
-                    const double dn_evap_r = nr * (dq_evap_r / qr);
-                    qr -= dq_evap_r; nr = wrf_max(0.0, nr - dn_evap_r);
-                    qv += dq_evap_r; T_cur -= (kLv_d / kCp_d) * dq_evap_r;
+                    (-S) * f_v / (rho_k * AB) * dt_d * static_cast<MpReal>(tune.evap_scale));
+                if (dq_evap_r > static_cast<MpReal>(0.0)) {
+                    const MpReal dn_evap_r = nr * (dq_evap_r / qr);
+                    qr -= dq_evap_r; nr = wrf_max(static_cast<MpReal>(0.0), nr - dn_evap_r);
+                    qv += dq_evap_r; T_cur -= (kLv_m / kCp_m) * dq_evap_r;
                 }
             }
         }
 
-        if (T_cur < kTFreeze_d && (qs > 1.0e-12 || qg > 1.0e-12)) {
-            const double qvs_i = qsat_from_es_d(p_k, es_ice_d(T_cur));
+        if (T_cur < kTFreeze_m && (qs > static_cast<MpReal>(1.0e-12) || qg > static_cast<MpReal>(1.0e-12))) {
+            const MpReal qvs_i = qsat_from_es_m(p_k, es_ice_m(T_cur));
             if (qv < qvs_i) {
-                const double denom_i = 1.0 + ls2_cprv * qvs_i / (T_cur * T_cur);
-                if (qs > 1.0e-12) {
-                    const double s_def_i = qvs_i - qv;
-                    const double dq = wrf_min(wrf_min(qs, 5.0e-4 * s_def_i * Kokkos::pow(qs, 0.525) * dt_d),
-                                                  0.5 * s_def_i / denom_i);
-                    if (dq > 0.0) {
-                        const double frac = dq / qs;
-                        qs -= dq; ns = wrf_max(0.0, ns * (1.0 - frac));
-                        qv += dq; T_cur -= (kLs_d / kCp_d) * dq;
+                const MpReal denom_i = static_cast<MpReal>(1.0) + ls2_cprv * qvs_i / (T_cur * T_cur);
+                if (qs > static_cast<MpReal>(1.0e-12)) {
+                    const MpReal s_def_i = qvs_i - qv;
+                    const MpReal dq = wrf_min(wrf_min(qs, static_cast<MpReal>(5.0e-4) * s_def_i * Kokkos::pow(qs, static_cast<MpReal>(0.525)) * dt_d),
+                                                  static_cast<MpReal>(0.5) * s_def_i / denom_i);
+                    if (dq > static_cast<MpReal>(0.0)) {
+                        const MpReal frac = dq / qs;
+                        qs -= dq; ns = wrf_max(static_cast<MpReal>(0.0), ns * (static_cast<MpReal>(1.0) - frac));
+                        qv += dq; T_cur -= (kLs_m / kCp_m) * dq;
                     }
                 }
-                if (qg > 1.0e-12 && qv < qvs_i) {
-                    const double s_def_i = qvs_i - qv;
-                    const double dq = wrf_min(wrf_min(qg, 3.0e-4 * s_def_i * Kokkos::pow(qg, 0.525) * dt_d),
-                                                  0.5 * s_def_i / denom_i);
-                    if (dq > 0.0) {
-                        const double frac = dq / qg;
-                        qg -= dq; ng = wrf_max(0.0, ng * (1.0 - frac));
-                        qv += dq; T_cur -= (kLs_d / kCp_d) * dq;
+                if (qg > static_cast<MpReal>(1.0e-12) && qv < qvs_i) {
+                    const MpReal s_def_i = qvs_i - qv;
+                    const MpReal dq = wrf_min(wrf_min(qg, static_cast<MpReal>(3.0e-4) * s_def_i * Kokkos::pow(qg, static_cast<MpReal>(0.525)) * dt_d),
+                                                  static_cast<MpReal>(0.5) * s_def_i / denom_i);
+                    if (dq > static_cast<MpReal>(0.0)) {
+                        const MpReal frac = dq / qg;
+                        qg -= dq; ng = wrf_max(static_cast<MpReal>(0.0), ng * (static_cast<MpReal>(1.0) - frac));
+                        qv += dq; T_cur -= (kLs_m / kCp_m) * dq;
                     }
                 }
             }
         }
 
         for (int iter = 0; iter < 2; ++iter) {
-            const double f_liq = liquid_fraction_d(T_cur);
-            const double L_eff = f_liq * kLv_d + (1.0 - f_liq) * kLs_d;
-            const double es_mix = (f_liq >= 1.0) ? es_water_d(T_cur)
-                                                 : ((f_liq <= 0.0) ? es_ice_d(T_cur)
-                                                                   : (f_liq * es_water_d(T_cur) +
-                                                                      (1.0 - f_liq) * es_ice_d(T_cur)));
-            const double qvs = qsat_from_es_d(p_k, es_mix);
-            const double dqvs_dT = L_eff * qvs / (kRv_d * T_cur * T_cur);
-            const double delta = (qv - qvs) / (1.0 + (L_eff / kCp_d) * dqvs_dT);
-            if (delta > 0.0) {
-                const double cond = wrf_min(delta, qv);
-                const double d_qc = f_liq * cond;
-                const double d_qi = cond - d_qc;
+            const MpReal f_liq = liquid_fraction_m(T_cur);
+            const MpReal L_eff = f_liq * kLv_m + (static_cast<MpReal>(1.0) - f_liq) * kLs_m;
+            const MpReal es_mix = (f_liq >= static_cast<MpReal>(1.0)) ? es_water_m(T_cur)
+                                                 : ((f_liq <= static_cast<MpReal>(0.0)) ? es_ice_m(T_cur)
+                                                                   : (f_liq * es_water_m(T_cur) +
+                                                                      (static_cast<MpReal>(1.0) - f_liq) * es_ice_m(T_cur)));
+            const MpReal qvs = qsat_from_es_m(p_k, es_mix);
+            const MpReal dqvs_dT = L_eff * qvs / (kRv_m * T_cur * T_cur);
+            const MpReal delta = (qv - qvs) / (static_cast<MpReal>(1.0) + (L_eff / kCp_m) * dqvs_dT);
+            if (delta > static_cast<MpReal>(0.0)) {
+                const MpReal cond = wrf_min(delta, qv);
+                const MpReal d_qc = f_liq * cond;
+                const MpReal d_qi = cond - d_qc;
                 qv -= cond; qc += d_qc; qi += d_qi;
-                T_cur += (kLv_d * d_qc + kLs_d * d_qi) / kCp_d;
-            } else if (delta < 0.0 && (qc > 0.0 || qi > 0.0)) {
-                const double evap = wrf_min(-delta, qc + qi);
-                const double d_qc = wrf_min(evap, qc);
-                const double d_qi = wrf_min(evap - d_qc, qi);
-                if (d_qi > 0.0 && qi > 0.0) ni = wrf_max(0.0, ni * (1.0 - d_qi / qi));
+                T_cur += (kLv_m * d_qc + kLs_m * d_qi) / kCp_m;
+            } else if (delta < static_cast<MpReal>(0.0) && (qc > static_cast<MpReal>(0.0) || qi > static_cast<MpReal>(0.0))) {
+                const MpReal evap = wrf_min(-delta, qc + qi);
+                const MpReal d_qc = wrf_min(evap, qc);
+                const MpReal d_qi = wrf_min(evap - d_qc, qi);
+                if (d_qi > static_cast<MpReal>(0.0) && qi > static_cast<MpReal>(0.0)) ni = wrf_max(static_cast<MpReal>(0.0), ni * (static_cast<MpReal>(1.0) - d_qi / qi));
                 qc -= d_qc; qi -= d_qi; qv += (d_qc + d_qi);
-                T_cur -= (kLv_d * d_qc + kLs_d * d_qi) / kCp_d;
+                T_cur -= (kLv_m * d_qc + kLs_m * d_qi) / kCp_m;
             }
         }
 
-        const double dT_exact = (kLv_d * ((qc + qr) - (qc0 + qr0)) +
-                                 kLs_d * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_d;
-        const double T_final_d = clamp_d(T_init + dT_exact, 100.0, 420.0);
+        const MpReal dT_exact = (kLv_m * ((qc + qr) - (qc0 + qr0)) +
+                                 kLs_m * ((qi + qs + qg) - (qi0 + qs0 + qg0))) / kCp_m;
+        const MpReal T_final_d = clamp_m(T_init + dT_exact, static_cast<MpReal>(100.0), static_cast<MpReal>(420.0));
         const Real T_final = static_cast<Real>(T_final_d);
 
-        enforce_psd_bounds(qr, nr, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3);
-        enforce_psd_bounds(qi, ni, 500.0, 10.0e-6, 300.0e-6, 50.0e-6);
-        enforce_psd_bounds(qs, ns, 100.0, 100.0e-6, 6.0e-3, 1.0e-3);
-        enforce_psd_bounds(qg, ng, 400.0, 150.0e-6, 8.0e-3, 1.5e-3);
+        enforce_psd_bounds(qr, nr, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3), static_cast<MpReal>(0.8e-3));
+        enforce_psd_bounds(qi, ni, static_cast<MpReal>(500.0), static_cast<MpReal>(10.0e-6), static_cast<MpReal>(300.0e-6), static_cast<MpReal>(50.0e-6));
+        enforce_psd_bounds(qs, ns, static_cast<MpReal>(100.0), static_cast<MpReal>(100.0e-6), static_cast<MpReal>(6.0e-3), static_cast<MpReal>(1.0e-3));
+        enforce_psd_bounds(qg, ng, static_cast<MpReal>(400.0), static_cast<MpReal>(150.0e-6), static_cast<MpReal>(8.0e-3), static_cast<MpReal>(1.5e-3));
 
-        const Real qv_out = static_cast<Real>(qv > 0.0 ? qv : 0.0);
+        const Real qv_out = static_cast<Real>(qv > static_cast<MpReal>(0.0) ? qv : static_cast<MpReal>(0.0));
         pv.qv(k, j, i) = qv_out;
-        pv.qc(k, j, i) = static_cast<Real>(qc > 0.0 ? qc : 0.0);
-        pv.t(k, j, i) = static_cast<Real>((T_final_d / pi_k) - static_cast<double>(kTBase));
+        pv.qc(k, j, i) = static_cast<Real>(qc > static_cast<MpReal>(0.0) ? qc : static_cast<MpReal>(0.0));
+        pv.t(k, j, i) = static_cast<Real>((T_final_d / pi_k) - static_cast<MpReal>(kTBase));
         pv.temp(k, j, i) = T_final;
         cs.qv[idx] = qv_out;
         cs.T[idx] = T_final;
 
-        cs.qr[k] = qr > 0.0 ? qr : 0.0; cs.qi[k] = qi > 0.0 ? qi : 0.0;
-        cs.qs[k] = qs > 0.0 ? qs : 0.0; cs.qg[k] = qg > 0.0 ? qg : 0.0;
-        cs.nr[k] = nr > 0.0 ? nr : 0.0; cs.ni[k] = ni > 0.0 ? ni : 0.0;
-        cs.ns[k] = ns > 0.0 ? ns : 0.0; cs.ng[k] = ng > 0.0 ? ng : 0.0;
+        cs.qr[k] = qr > static_cast<MpReal>(0.0) ? qr : static_cast<MpReal>(0.0); cs.qi[k] = qi > static_cast<MpReal>(0.0) ? qi : static_cast<MpReal>(0.0);
+        cs.qs[k] = qs > static_cast<MpReal>(0.0) ? qs : static_cast<MpReal>(0.0); cs.qg[k] = qg > static_cast<MpReal>(0.0) ? qg : static_cast<MpReal>(0.0);
+        cs.nr[k] = nr > static_cast<MpReal>(0.0) ? nr : static_cast<MpReal>(0.0); cs.ni[k] = ni > static_cast<MpReal>(0.0) ? ni : static_cast<MpReal>(0.0);
+        cs.ns[k] = ns > static_cast<MpReal>(0.0) ? ns : static_cast<MpReal>(0.0); cs.ng[k] = ng > static_cast<MpReal>(0.0) ? ng : static_cast<MpReal>(0.0);
     }
 
-    double precip_inc = 0.0;
+    MpReal precip_inc = static_cast<MpReal>(0.0);
     precip_inc += sediment_species_2m(nz, dt_d, cs.dm, cs.rho, v_off, cs.qr, cs.nr, cs.mass,
-                                      cs.flux, cs.nmass, cs.nflux, 1000.0, 50.0e-6, 3.5e-3, 0.8e-3,
-                                      0.55, [](double r, double q, double n) { return vm_rain(r, q, n); });
+                                      cs.flux, cs.nmass, cs.nflux, static_cast<MpReal>(1000.0), static_cast<MpReal>(50.0e-6), static_cast<MpReal>(3.5e-3), static_cast<MpReal>(0.8e-3),
+                                      static_cast<MpReal>(0.55), [](MpReal r, MpReal q, MpReal n) { return vm_rain(r, q, n); });
     precip_inc += sediment_species_2m(nz, dt_d, cs.dm, cs.rho, v_off, cs.qi, cs.ni, cs.mass,
-                                      cs.flux, cs.nmass, cs.nflux, 500.0, 10.0e-6, 300.0e-6, 50.0e-6,
-                                      0.65, [](double r, double q, double n) { return vm_ice(r, q, n); });
+                                      cs.flux, cs.nmass, cs.nflux, static_cast<MpReal>(500.0), static_cast<MpReal>(10.0e-6), static_cast<MpReal>(300.0e-6), static_cast<MpReal>(50.0e-6),
+                                      static_cast<MpReal>(0.65), [](MpReal r, MpReal q, MpReal n) { return vm_ice(r, q, n); });
     precip_inc += sediment_species_2m(nz, dt_d, cs.dm, cs.rho, v_off, cs.qs, cs.ns, cs.mass,
-                                      cs.flux, cs.nmass, cs.nflux, 100.0, 100.0e-6, 6.0e-3, 1.0e-3,
-                                      0.70, [](double r, double q, double n) { return vm_snow(r, q, n); });
+                                      cs.flux, cs.nmass, cs.nflux, static_cast<MpReal>(100.0), static_cast<MpReal>(100.0e-6), static_cast<MpReal>(6.0e-3), static_cast<MpReal>(1.0e-3),
+                                      static_cast<MpReal>(0.70), [](MpReal r, MpReal q, MpReal n) { return vm_snow(r, q, n); });
     precip_inc += sediment_species_2m(nz, dt_d, cs.dm, cs.rho, v_off, cs.qg, cs.ng, cs.mass,
-                                      cs.flux, cs.nmass, cs.nflux, 400.0, 150.0e-6, 8.0e-3, 1.5e-3,
-                                      0.60, [](double r, double q, double n) { return vm_graupel(r, q, n); });
+                                      cs.flux, cs.nmass, cs.nflux, static_cast<MpReal>(400.0), static_cast<MpReal>(150.0e-6), static_cast<MpReal>(8.0e-3), static_cast<MpReal>(1.5e-3),
+                                      static_cast<MpReal>(0.60), [](MpReal r, MpReal q, MpReal n) { return vm_graupel(r, q, n); });
 
     for (int k = 0; k < nz; ++k) {
         pv.qr(k, j, i) = static_cast<Real>(cs.qr[k]);
@@ -1463,12 +1582,13 @@ KOKKOS_INLINE_FUNCTION void microphysics_col_active(
         pv.ns(k, j, i) = static_cast<Real>(cs.ns[k]);
         pv.ng(k, j, i) = static_cast<Real>(cs.ng[k]);
     }
-    pv.rainnc(j, i) = static_cast<Real>(static_cast<double>(pv.rainnc(j, i)) + precip_inc);
+    pv.rainnc(j, i) = static_cast<Real>(static_cast<MpReal>(pv.rainnc(j, i)) + precip_inc);
 }
 
+template <typename StripT>
 KOKKOS_INLINE_FUNCTION void microphysics_strip(
     const PhysViews& pv, Real dt, int j, int i0, int nv,
-    ColStrip& cs, const PhysicsTuning& tune) noexcept {
+    StripT& cs, const PhysicsTuning& tune) noexcept {
     const int nz = pv.nz;
     int active[kVec] = {};
     int n_active = 0;
@@ -1511,7 +1631,7 @@ KOKKOS_INLINE_FUNCTION void microphysics_strip(
 }
 
 KOKKOS_INLINE_FUNCTION void pbl_u_strip(
-    const PhysViews& pv, Real dt, int j, int i0, int nv, ColStrip& cs) noexcept {
+    const PhysViews& pv, Real dt, int j, int i0, int nv, PblUvStrip& cs) noexcept {
     const int nz = pv.nz, nx = pv.nx;
     Real mut_u[kVec], ust_u[kVec], v_at_u[kVec], g_sfc[kVec];
     int il_a[kVec], ir_a[kVec];
@@ -1596,7 +1716,7 @@ KOKKOS_INLINE_FUNCTION void pbl_u_strip(
 }
 
 KOKKOS_INLINE_FUNCTION void pbl_v_strip(
-    const PhysViews& pv, Real dt, int j, int i0, int nv, ColStrip& cs) noexcept {
+    const PhysViews& pv, Real dt, int j, int i0, int nv, PblUvStrip& cs) noexcept {
     const int nz = pv.nz, ny = pv.ny;
     const int js = (j > 0) ? (j - 1) : 0;
     const int jn = (j < ny) ? j : (ny - 1);
@@ -1747,7 +1867,7 @@ void step_microphysics(DomainState& s, Real dt) {
     parallel_for_2d("step_microphysics", 0, ny, 0, n_strips, KOKKOS_LAMBDA(int j, int strip) {
         const int i0 = strip * kVec;
         const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
-        ColStrip cs;
+        MpStrip cs;
         load_strip_thermo(pv, j, i0, nv, kR0, cs);
         microphysics_strip(pv, dt, j, i0, nv, cs, default_tune);
     });
@@ -1970,7 +2090,7 @@ void step_pbl(DomainState& s, Real dt) {
     parallel_for_2d("pbl_mass", 0, ny, 0, n_strips_m, KOKKOS_LAMBDA(int j, int strip) {
         const int i0 = strip * kVec;
         const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
-        ColStrip cs;
+        SfcPblStrip cs;
         load_strip_thermo(pv, j, i0, nv, kR0, cs);
         pbl_mass_strip(pv, dt, j, i0, nv, cs, default_tune);
     });
@@ -1978,13 +2098,13 @@ void step_pbl(DomainState& s, Real dt) {
     parallel_for_2d("pbl_u", 0, ny, 0, n_strips_u, KOKKOS_LAMBDA(int j, int strip) {
         const int i0 = strip * kVec;
         const int nv = (i0 + kVec <= nx + 1) ? kVec : ((nx + 1) - i0);
-        ColStrip cs;
+        PblUvStrip cs;
         pbl_u_strip(pv, dt, j, i0, nv, cs);
     });
     parallel_for_2d("pbl_v", 0, ny + 1, 0, n_strips_m, KOKKOS_LAMBDA(int j, int strip) {
         const int i0 = strip * kVec;
         const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
-        ColStrip cs;
+        PblUvStrip cs;
         pbl_v_strip(pv, dt, j, i0, nv, cs);
     });
 }
@@ -2001,9 +2121,9 @@ void step_cumulus(DomainState& s, Real dt) {
     parallel_for_2d("step_cumulus", 0, ny, 0, n_strips, KOKKOS_LAMBDA(int j, int strip) {
         const int i0 = strip * kVec;
         const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
-        ColStrip cs;
+        CuStrip cs;
         load_strip_thermo(pv, j, i0, nv, kR0, cs);
-        for (int v = 0; v < nv; ++v) cumulus_col(pv, dt, j, i0 + v, v, scale_gf, cs);
+        for (int v = 0; v < nv; ++v) cumulus_col(pv, dt, j, i0 + v, v, static_cast<MpReal>(scale_gf), cs);
     });
 }
 
@@ -2013,6 +2133,22 @@ void update_surface_diagnostics(DomainState& s) {
     parallel_for_2d("surface_diag", 0, s.ny, 0, s.nx, KOKKOS_LAMBDA(int j, int i) {
         surface_diag_col(pv, j, i, default_tune);
     });
+}
+
+KOKKOS_INLINE_FUNCTION void apply_rain_infiltration(
+    const PhysViews& pv, int j, int i, Real d_rain, const Real dz_soil[4]) noexcept {
+    if (pv.xland(j, i) >= static_cast<Real>(1.5)) return;
+    if (d_rain <= kR0) return;
+    const Real f_veg = clamp_r(pv.vegfra(j, i) * static_cast<Real>(0.01),
+                               kR0, static_cast<Real>(0.95));
+    const Real lai_eff = (f_veg > kR0) ? wrf_max(static_cast<Real>(0.2), pv.lai(j, i)) : kR0;
+    const Real canwat_max = wrf_max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
+    const Real cw_old = clamp_r(pv.canwat(j, i), kR0, static_cast<Real>(2.0));
+    const Real cw_add = wrf_min(f_veg * d_rain, wrf_max(kR0, canwat_max - cw_old));
+    pv.canwat(j, i) = cw_old + cw_add;
+    const Real infil = wrf_max(kR0, d_rain - cw_add);
+    const SoilProps soil = get_soil_props(pv.isltyp(j, i));
+    pv.smois(0, j, i) = wrf_min(soil.smcmax, pv.smois(0, j, i) + infil / (kRhoW * dz_soil[0]));
 }
 
 void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
@@ -2072,7 +2208,11 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
 
     copy_uv0_to_ws(pv);
 
+
+
+#if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
     const int n_strips_m = (nx + kVec - 1) / kVec;
+    const MpReal cu_scale_m = static_cast<MpReal>(cu_scale);
     parallel_for_2d("phys_fused_col", 0, ny, 0, n_strips_m, KOKKOS_LAMBDA(int j, int strip) {
         const Real dz_soil[4] = {dz0, dz1, dz2, dz3};
         const int i0 = strip * kVec;
@@ -2095,36 +2235,24 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
             rain_before[v] = pv.rainnc(j, i0 + v) + pv.rainc(j, i0 + v);
         }
         if (run_cu_col) {
-            for (int v = 0; v < nv; ++v) cumulus_col(pv, dt, j, i0 + v, v, cu_scale, cs);
+            for (int v = 0; v < nv; ++v) cumulus_col(pv, dt, j, i0 + v, v, cu_scale_m, cs);
         }
         microphysics_strip(pv, dt, j, i0, nv, cs, tune);
 
         for (int v = 0; v < nv; ++v) {
             const int i = i0 + v;
-            if (pv.xland(j, i) >= static_cast<Real>(1.5)) continue;
             const Real d_rain = (pv.rainnc(j, i) + pv.rainc(j, i)) - rain_before[v];
-            if (d_rain <= kR0) continue;
-            const Real f_veg = clamp_r(pv.vegfra(j, i) * static_cast<Real>(0.01),
-                                       kR0, static_cast<Real>(0.95));
-            const Real lai_eff = (f_veg > kR0) ? wrf_max(static_cast<Real>(0.2), pv.lai(j, i)) : kR0;
-            const Real canwat_max = wrf_max(static_cast<Real>(0.05), static_cast<Real>(0.1) * lai_eff);
-            const Real cw_old = clamp_r(pv.canwat(j, i), kR0, static_cast<Real>(2.0));
-            const Real cw_add = wrf_min(f_veg * d_rain, wrf_max(kR0, canwat_max - cw_old));
-            pv.canwat(j, i) = cw_old + cw_add;
-            const Real infil = wrf_max(kR0, d_rain - cw_add);
-            const SoilProps soil = get_soil_props(pv.isltyp(j, i));
-            pv.smois(0, j, i) = wrf_min(soil.smcmax, pv.smois(0, j, i) + infil / (kRhoW * dz_soil[0]));
+            apply_rain_infiltration(pv, j, i, d_rain, dz_soil);
         }
     });
 
     const int n_strips_u = (nx + 1 + kVec - 1) / kVec;
-#if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
     if constexpr (kIsHostExec) {
         const int u_tasks = ny * n_strips_u;
         const int v_tasks = (ny + 1) * n_strips_m;
         Kokkos::parallel_for("phys_pbl_uv_h", Kokkos::RangePolicy<ExecSpace>(0, u_tasks + v_tasks),
                              KOKKOS_LAMBDA(int idx) {
-            ColStrip cs;
+            PblUvStrip cs;
             if (idx < u_tasks) {
                 const int j = idx / n_strips_u;
                 const int strip = idx % n_strips_u;
@@ -2144,28 +2272,112 @@ void step_physics(DomainState& s, Real dt, double sim_time_s, bool do_radiation,
         parallel_for_2d("phys_pbl_u", 0, ny, 0, n_strips_u, KOKKOS_LAMBDA(int j, int strip) {
             const int i0 = strip * kVec;
             const int nv = (i0 + kVec <= nx + 1) ? kVec : ((nx + 1) - i0);
-            ColStrip cs;
+            PblUvStrip cs;
             pbl_u_strip(pv, dt, j, i0, nv, cs);
         });
         parallel_for_2d("phys_pbl_v", 0, ny + 1, 0, n_strips_m, KOKKOS_LAMBDA(int j, int strip) {
             const int i0 = strip * kVec;
             const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
-            ColStrip cs;
+            PblUvStrip cs;
             pbl_v_strip(pv, dt, j, i0, nv, cs);
         });
     }
 #else
-    parallel_for_2d("phys_pbl_u", 0, ny, 0, n_strips_u, KOKKOS_LAMBDA(int j, int strip) {
-        const int i0 = strip * kVec;
-        const int nv = (i0 + kVec <= nx + 1) ? kVec : ((nx + 1) - i0);
-        ColStrip cs;
-        pbl_u_strip(pv, dt, j, i0, nv, cs);
+    // Opt B: Split GPU physics into lean per-stage kernels + compacted active-column microphysics.
+    const MpReal cu_scale_m = static_cast<MpReal>(cu_scale);
+    // 1. Surface + soil + scalar PBL (no cumulus/microphysics stack arrays!)
+    parallel_for_2d("phys_sfc_pbl_gpu", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
+        const Real dz_soil[4] = {dz0, dz1, dz2, dz3};
+        SfcPblStrip cs;
+        load_strip_thermo(pv, j, i, 1, dt, cs);
+        const Real u_0 = static_cast<Real>(0.5) * (pv.u0_buf(j, i) + pv.u0_buf(j, i + 1));
+        const Real v_0 = static_cast<Real>(0.5) * (pv.v0_buf(j, i) + pv.v0_buf(j + 1, i));
+        surface_and_soil_col(pv, dt, j, i, dz_soil, cs.p[0], cs.pi[0], cs.th[0],
+                             cs.qv[0], cs.rho[0], cs.z[0], u_0, v_0, tune);
+        pbl_mass_strip(pv, dt, j, i, 1, cs, tune);
     });
-    parallel_for_2d("phys_pbl_v", 0, ny + 1, 0, n_strips_m, KOKKOS_LAMBDA(int j, int strip) {
-        const int i0 = strip * kVec;
-        const int nv = (i0 + kVec <= nx) ? kVec : (nx - i0);
-        ColStrip cs;
-        pbl_v_strip(pv, dt, j, i0, nv, cs);
+
+    // 2. Cumulus (d01 only — completely skipped on d02!)
+    if (run_cu_col) {
+        parallel_for_2d("phys_cu_gpu", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {
+            const Real dz_soil[4] = {dz0, dz1, dz2, dz3};
+            CuStrip cs;
+            const Real r0 = pv.rainc(j, i);
+            load_strip_thermo(pv, j, i, 1, kR0, cs);
+            cumulus_col(pv, dt, j, i, 0, cu_scale_m, cs);
+            apply_rain_infiltration(pv, j, i, pv.rainc(j, i) - r0, dz_soil);
+        });
+    }
+
+    // 3. Active-column microphysics compaction (eliminates warp divergence on clear-sky columns)
+    Kokkos::deep_copy(pv.mp_count, 0);
+    const int n_cols = ny * nx;
+    const int nz_loc = s.nz;
+    Kokkos::parallel_for("phys_mp_scan_gpu", Kokkos::RangePolicy<ExecSpace>(0, n_cols),
+                         KOKKOS_LAMBDA(int idx) {
+        const int j = idx / nx;
+        const int i = idx % nx;
+        bool act = false;
+        for (int k = 0; k < nz_loc; ++k) {
+            const Real qv_raw = pv.qv(k, j, i);
+            if (pv.qc(k, j, i) != kR0 || pv.qr(k, j, i) != kR0 || pv.qi(k, j, i) != kR0 ||
+                pv.qs(k, j, i) != kR0 || pv.qg(k, j, i) != kR0 || pv.nr(k, j, i) != kR0 ||
+                pv.ni(k, j, i) != kR0 || pv.ns(k, j, i) != kR0 || pv.ng(k, j, i) != kR0 ||
+                qv_raw < kR0) {
+                act = true;
+                break;
+            }
+            const Real Tk = pv.temp(k, j, i);
+            if ((Tk > static_cast<Real>(275.0) && qv_raw < static_cast<Real>(1.0e-3)) ||
+                (Tk > static_cast<Real>(255.0) && qv_raw < static_cast<Real>(1.0e-4)) ||
+                (Tk > static_cast<Real>(235.0) && qv_raw < static_cast<Real>(1.0e-5))) {
+                continue;
+            }
+            const Real pt = pv.pb(k, j, i) + pv.p(k, j, i);
+            const Real pk = pt > static_cast<Real>(100.0) ? pt : static_cast<Real>(100.0);
+            if (qv_raw >= static_cast<Real>(0.98) * qsat_from_es(pk, es_mix_fast(Tk))) {
+                act = true;
+                break;
+            }
+        }
+        if (act) {
+            const int pos = Kokkos::atomic_fetch_add(&pv.mp_count(0), 1);
+            pv.mp_active_idx(pos) = idx;
+        }
+    });
+    s.ws.ph_mp_count.sync_to_host();
+    const int n_mp_active = s.ws.ph_mp_count(0);
+    if (n_mp_active > 0) {
+        Kokkos::parallel_for("phys_mp_active_gpu", Kokkos::RangePolicy<ExecSpace>(0, n_mp_active),
+                             KOKKOS_LAMBDA(int a) {
+            const int idx = pv.mp_active_idx(a);
+            const int j = idx / nx;
+            const int i = idx % nx;
+            const Real dz_soil[4] = {dz0, dz1, dz2, dz3};
+            MpStrip cs;
+            const Real r0 = pv.rainnc(j, i);
+            load_strip_thermo(pv, j, i, 1, kR0, cs);
+            microphysics_col_active(pv, dt, j, i, 0, cs, tune);
+            apply_rain_infiltration(pv, j, i, pv.rainnc(j, i) - r0, dz_soil);
+        });
+    }
+
+    // 4. Fused PBL U/V momentum diffusion with lean PblUvStrip
+    const int u_tasks = ny * (nx + 1);
+    const int v_tasks = (ny + 1) * nx;
+    Kokkos::parallel_for("phys_pbl_uv_gpu", Kokkos::RangePolicy<ExecSpace>(0, u_tasks + v_tasks),
+                         KOKKOS_LAMBDA(int idx) {
+        PblUvStrip cs;
+        if (idx < u_tasks) {
+            const int j = idx / (nx + 1);
+            const int i = idx % (nx + 1);
+            pbl_u_strip(pv, dt, j, i, 1, cs);
+        } else {
+            const int idx2 = idx - u_tasks;
+            const int j = idx2 / nx;
+            const int i = idx2 % nx;
+            pbl_v_strip(pv, dt, j, i, 1, cs);
+        }
     });
 #endif
     parallel_for_2d("phys_sfc_diag", 0, ny, 0, nx, KOKKOS_LAMBDA(int j, int i) {

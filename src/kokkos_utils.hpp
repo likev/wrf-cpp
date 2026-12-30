@@ -190,11 +190,14 @@ inline void parallel_for_2d(const char* name, int j0, int j1, int i0, int i1, co
                 }
             });
     } else {
+        const int nj = j1 - j0;
+        const int ni = i1 - i0;
         Kokkos::parallel_for(
             name,
-            Kokkos::MDRangePolicy<ExecSpace, Kokkos::Rank<2, Kokkos::Iterate::Right, Kokkos::Iterate::Right>>(
-                {j0, i0}, {j1, i1}),
-            KOKKOS_LAMBDA(int j, int i) {
+            Kokkos::RangePolicy<ExecSpace>(0, nj * ni),
+            KOKKOS_LAMBDA(int idx) {
+                const int j = j0 + idx / ni;
+                const int i = i0 + idx % ni;
                 body(j, i);
             });
     }
@@ -202,7 +205,7 @@ inline void parallel_for_2d(const char* name, int j0, int j1, int i0, int i1, co
 
 /// 3D parallel loop over `[k0, k1) x [j0, j1) x [i0, i1)`.
 /// CPU: flattens `(k, j)` in RangePolicy and runs contiguous `for (i)` loop for AVX2/FMA.
-/// GPU: 3D MDRangePolicy with Right-major layout for coalesced memory access along `i`.
+/// GPU: flat 1D RangePolicy for full coalescing along unit-stride `i`.
 template <typename Func>
 inline void parallel_for_3d(const char* name, int k0, int k1, int j0, int j1, int i0, int i1,
                             const Func& body) {
@@ -222,11 +225,17 @@ inline void parallel_for_3d(const char* name, int k0, int k1, int j0, int j1, in
                 }
             });
     } else {
+        const int nk = k1 - k0;
+        const int nj = j1 - j0;
+        const int ni = i1 - i0;
         Kokkos::parallel_for(
             name,
-            Kokkos::MDRangePolicy<ExecSpace, Kokkos::Rank<3, Kokkos::Iterate::Right, Kokkos::Iterate::Right>>(
-                {k0, j0, i0}, {k1, j1, i1}),
-            KOKKOS_LAMBDA(int k, int j, int i) {
+            Kokkos::RangePolicy<ExecSpace>(0, nk * nj * ni),
+            KOKKOS_LAMBDA(int idx) {
+                const int kj = idx / ni;
+                const int i = i0 + idx % ni;
+                const int k = k0 + kj / nj;
+                const int j = j0 + kj % nj;
                 body(k, j, i);
             });
     }

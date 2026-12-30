@@ -414,51 +414,61 @@ Interleaved on the exact same VM (`cpu-k53`, 4c/8t, exact same source, `float32`
 
 ### 1-Hour Tesla T4 GPU Benchmarks (Kokkos `5.3.0`, CUDA 13.0, `sm_75`, `float32`)
 
-First unoptimized GPU pass, full NetCDF I/O, strict IEEE math, peak VRAM **`1,089 MiB` / `15,360 MiB`**, **`0` non-finite**:
+Full NetCDF I/O, strict IEEE math (zero fast-math), peak VRAM **`1,089 MiB` / `15,360 MiB`**, **`0` non-finite**:
 
-| 1 h Config (`--profile`) | GPU T4 Wall Time | Real-Time | vs EPYC k5.3 | Top Two GPU Hotspots |
-| :--- | ---: | ---: | ---: | :--- |
-| `dt=36/12, radt=9` | **`8.731 s`** | **`412.32× RT`** | **`4.09×`** | `phys` `4.18 s` (`47.9%`), `dyn_acoustic` `2.56 s` (`29.3%`) |
-| `dt=54/18, radt=12` | **`6.792 s`** | **`532.70× RT`** | — | `phys` `3.08 s` (`45.3%`), `dyn_acoustic` `2.27 s` (`33.4%`) |
-| `dt=60/20, radt=12` | **`6.736 s`** | **`534.45× RT`** | **`3.97×`** | `phys` `2.89 s` (`43.0%`), `dyn_acoustic` `2.49 s` (`37.0%`) |
+| 1 h Config (`--profile`) | Unoptimized (`532fd79`) | **Optimized (Opts A–D)** | GPU Gain | Real-Time (Opt) | vs EPYC k5.3 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `dt=36/12, radt=9` | `8.731 s` (`412.3× RT`) | **`5.202 s`** | **`1.68×`** | **`692.1× RT`** | **`6.86×`** |
+| `dt=54/18, radt=12` | `6.792 s` (`532.7× RT`) | **`4.075 s`** | **`1.67×`** | **`887.9× RT`** | — |
+| `dt=60/20, radt=12` | `6.736 s` (`534.5× RT`) | **`3.905 s`** | **`1.72×`** | **`921.8× RT`** | **`6.85×`** |
+
+### GPU Optimization Pass (Opts A–D, Zero CPU Regression)
+
+Applied surgical GPU-only optimizations on `feat/kokkos` (keeping CPU OpenMP hot paths intact and strict IEEE math):
+- **Opt A ([`src/kokkos_utils.hpp`](../src/kokkos_utils.hpp)):** replaced default-tiled GPU `MDRangePolicy` with flat 1D coalesced `RangePolicy` in `parallel_for_2d` / `parallel_for_3d`.
+- **Opt B ([`src/state.hpp`](../src/state.hpp), [`src/physics.cpp`](../src/physics.cpp)):** introduced `MpReal = float` on GPU `float32` builds only (CPU & GPU `float64` keep `double`), lean per-kernel stack structs (`PblUvStrip`, `SfcPblStrip`, `CuStrip`, `MpStrip`), split GPU `phys_sfc_pbl_gpu` + `d01`-only `phys_cu_gpu` + compacted active-column microphysics (`phys_mp_scan_gpu` + `phys_mp_active_gpu`), and fused `phys_pbl_uv_gpu`.
+- **Opt C ([`src/dynamics.cpp`](../src/dynamics.cpp)):** inlined `div3d` + fused `ac_u`/`ac_v` into one flat `ac_uv_gpu` kernel, and shrunk GPU `ac_thomas` stack scratch from `11` arrays to `3` (`r_ph`, `c_prime`, `w_new`).
+- **Opt D ([`src/dynamics.cpp`](../src/dynamics.cpp)):** skipped `scalar_nz_scan`/`scalar_row_act` blocking reduce for always-active `qv` on GPU and fused positive-definite flux scaling (`scalar_pd_{fx,fy,fz}`) directly into `scalar_update`.
+- **Verification:** **`18/18` GPU correctness PASS** (`f64` `9/9` + `f32` `9/9`; `MpReal = float` conservation errors remain 300×–5,000× under `< 1e-4`: `Test 4 = 3.12e-7`, `Test 6 = 2.85e-8`, `Test 9 = 1.94e-8`).
+- **CPU Non-Regression A/B (`cpu-reg-check`, `AMD EPYC 7B12`, 4c/8t, Kokkos `5.3.0` OpenMP, GCC-LTO, interleaved):** `test_correctness` **`9/9` PASS** (identical 1 h meteorology); `dt=36/12` `33.27 s -> 34.41 s` (`+3.4%`, uniform VM jitter across untouched kernels), `dt=60/20` `26.52 s ->` **`25.04 s` (`-5.6%`)**, average delta **`-1.1%`** (zero CPU regression).
 
 ### Full 24-Hour Comparison (`dt=60/20 s, radt=12 min`, Full NetCDF I/O, `25 d01 + 97 d02` Frames, `1.71 GiB`)
 
-| Metric | Fortran WRF `v4.8.1` (`36/12`) | `v7 fast` OpenMP (Clang-LTO) | CPU Kokkos `4.5.01` (GCC-LTO) | **CPU Kokkos `5.3.0` (GCC-LTO)** | **GPU T4 Kokkos `5.3.0` (CUDA)** |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| **Hardware** | CPU (`-np 8`) | EPYC 7B12 (4c/8t) | EPYC 7B12 (4c/8t) | EPYC 7B12 (4c/8t) | **Tesla T4 (`sm_75`, CUDA 13.0)** |
-| **24 h Wall time (`min`)** | `4,250.66 s` (`70.84 m`) | `816.27 s` (`13.60 m`) | `927.48 s` (`15.46 m`) | **`657.96 s` (`10.97 m`)** | **`198.62 s` (`3.31 m`)** |
-| **Real-time speedup** | `20.33×` | `105.85×` | `93.16×` | **`131.31×`** | **`434.99×`** |
-| **vs WRF `v4.8.1`** | `1.00×` | `5.21×` | `4.58×` | **`6.46×`** | **`21.40×`** |
-| **vs CPU Kokkos `4.5.01`** | — | `1.14×` | `1.00×` | **`1.41×`** | **`4.67×`** |
-| **vs CPU Kokkos `5.3.0`** | — | — | — | `1.00×` | **`3.31×`** |
-| **Peak Memory** | `6,150.3 MiB` RSS | `380.47 MiB` RSS | `372.95 MiB` HWM | `380.40 MiB` HWM | **`1,089 MiB` VRAM** (`7.1%`) / `503.87 MiB` HWM |
-| **Non-finite values** | `0` | `0` | `0` | `0` | **`0`** |
-| **`d02` max total rain** | `83.8 mm` | `142.72 mm` | `142.99 mm` | `143.00 mm` | `140.73 mm` |
-| **`d02` `>1 mm / >10 mm`** | `17.98% / 4.00%` | `2.01% / 0.67%` | `2.01% / 0.67%` | `2.01% / 0.67%` | `2.01% / 0.69%` |
-| **`d02` onset (`>=1 / >=5 mm`)** | — | `21:45Z` / — | `21:45Z` / — | `21:45:00Z` / `22:00:00Z` | `21:45:00Z` / `22:00:00Z` |
-| **`d02` `W` min / max** | `-8.11 / +19.30 m/s` | `-4.10 / +21.26 m/s` | `-4.08 / +21.26 m/s` | `-4.07 / +21.29 m/s` | `-4.10 / +20.85 m/s` |
-| **`d02` `T2` range (`21Z p95`)** | `17.2–35.9` (`35.9`) | `19.20–39.56` (`36.01`) | `19.20–39.56` (`36.01`) | `19.20–39.56` (`35.76`) | `19.20–39.57 °C` (`35.76 °C`) |
-| **`d01` `>1 mm`** | `22.3%` | `23.33%` | `23.32%` | `23.30%` | `23.36%` |
+| Metric | Fortran WRF `v4.8.1` (`36/12`) | `v7 fast` OpenMP (Clang-LTO) | CPU Kokkos `4.5.01` (GCC-LTO) | **CPU Kokkos `5.3.0` (GCC-LTO)** | GPU T4 Unopt (`532fd79`) | **GPU T4 Opt (Opts A–D)** |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Hardware** | CPU (`-np 8`) | EPYC 7B12 (4c/8t) | EPYC 7B12 (4c/8t) | EPYC 7B12 (4c/8t) | Tesla T4 (CUDA 13.0) | **Tesla T4 (`sm_75`, CUDA 13.0)** |
+| **24 h Wall time (`min`)** | `4,250.66 s` (`70.84 m`) | `816.27 s` (`13.60 m`) | `927.48 s` (`15.46 m`) | **`657.96 s` (`10.97 m`)** | `198.62 s` (`3.31 m`) | **`101.25 s` (`1.69 m`)** |
+| **Real-time speedup** | `20.33×` | `105.85×` | `93.16×` | **`131.31×`** | `434.99×` | **`853.36×`** |
+| **vs WRF `v4.8.1`** | `1.00×` | `5.21×` | `4.58×` | **`6.46×`** | `21.40×` | **`41.98×`** |
+| **vs CPU Kokkos `5.3.0`** | — | — | — | `1.00×` | `3.31×` | **`6.50×`** |
+| **vs Unopt GPU (`532fd79`)** | — | — | — | — | `1.00×` | **`1.96×`** |
+| **Peak Memory** | `6,150.3 MiB` RSS | `380.47 MiB` RSS | `372.95 MiB` HWM | `380.40 MiB` HWM | `1,089 MiB` / `503.87 MiB` | **`1,089 MiB` VRAM** (`7.1%`) / **`498.05 MiB` HWM** |
+| **Non-finite values** | `0` | `0` | `0` | `0` | `0` | **`0`** |
+| **`d02` max total rain** | `83.8 mm` | `142.72 mm` | `142.99 mm` | `143.00 mm` | `140.73 mm` | `141.00 mm` |
+| **`d02` `>1 mm / >10 mm`** | `17.98% / 4.00%` | `2.01% / 0.67%` | `2.01% / 0.67%` | `2.01% / 0.67%` | `2.01% / 0.69%` | `2.01% / 0.68%` |
+| **`d02` onset (`>=1 / >=5 mm`)** | — | `21:45Z` / — | `21:45Z` / — | `21:45:00Z` / `22:00:00Z` | `21:45:00Z` / `22:00:00Z` | **`21:45:00Z` / `22:00:00Z`** |
+| **`d02` `W` min / max** | `-8.11 / +19.30 m/s` | `-4.10 / +21.26 m/s` | `-4.08 / +21.26 m/s` | `-4.07 / +21.29 m/s` | `-4.10 / +20.85 m/s` | `-4.03 / +21.12 m/s` |
+| **`d02` `T2` range (`21Z p95`)** | `17.2–35.9` (`35.9`) | `19.20–39.56` (`36.01`) | `19.20–39.56` (`36.01`) | `19.20–39.56` (`35.76`) | `19.20–39.57` (`35.76`) | `19.20–39.57 °C` (`35.76 °C`) |
+| **`d01` `>1 mm`** | `22.3%` | `23.33%` | `23.32%` | `23.30%` | `23.36%` | `23.35%` |
 
 *(Note: The larger `-29.1%` gap between the two 24 h CPU Kokkos runs — `927.48 s` vs `657.96 s` — reflects both Kokkos `5.3.0` and lower VM contention on `epyc-k53-24h` compared with Phase 1's `epyc-kokkos`. The controlled interleaved 1 h A/B isolated Kokkos `5.3.0`'s own speedup at `-6.5%` to `-9.4%`.)*
 
-### 24-Hour Kernel Profile: CPU Kokkos `5.3.0` vs GPU Tesla T4 Kokkos `5.3.0`
+### 24-Hour Kernel Profile: CPU Kokkos `5.3.0` vs GPU T4 Unoptimized vs Optimized
 
-| Kernel Group | CPU EPYC k5.3 (`657.96 s`) | GPU T4 k5.3 (`198.62 s`) | GPU Speedup |
-| :--- | ---: | ---: | ---: |
-| `dyn_init` | `12.52 s` (`1.9%`) | `2.50 s` (`1.3%`) | **`5.0×`** |
-| `dyn_mom_cor` | `83.73 s` (`12.7%`) | `8.68 s` (`4.4%`) | **`9.6×`** |
-| `dyn_smag` | `10.05 s` (`1.5%`) | `3.16 s` (`1.6%`) | **`3.2×`** |
-| `dyn_acoustic` | `301.21 s` (`45.8%`) | `59.44 s` (`29.9%`) | **`5.1×`** |
-| `dyn_scalar_adv` | `54.00 s` (`8.2%`) | `14.33 s` (`7.2%`) | **`3.8×`** |
-| `dyn_ray_bdy_eos` | `32.27 s` (`4.9%`) | `3.15 s` (`1.6%`) | **`10.2×`** |
-| `phys_rad` | `1.99 s` (`0.3%`) | `0.34 s` (`0.2%`) | **`5.8×`** |
-| `phys_sfc_pbl_cu_mp` | `158.47 s` (`24.1%`) | `101.88 s` (`51.3%`) | `1.6×` |
-| `check_finite` | `1.28 s` (`0.2%`) | `0.64 s` (`0.3%`) | **`2.0×`** |
-| `io` | `2.05 s` (`0.3%`) | `3.98 s` (`2.0%`) | `0.5×` |
+| Kernel Group | CPU EPYC k5.3 (`657.96 s`) | GPU T4 Unopt (`198.62 s`) | **GPU T4 Opt (`101.25 s`)** | Opt vs Unopt GPU | Opt vs CPU k5.3 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `dyn_init` | `12.52 s` (`1.9%`) | `2.50 s` (`1.3%`) | `2.25 s` (`2.2%`) | `1.11×` | `5.6×` |
+| `dyn_mom_cor` | `83.73 s` (`12.7%`) | `8.68 s` (`4.4%`) | `8.15 s` (`8.0%`) | `1.07×` | `10.3×` |
+| `dyn_smag` | `10.05 s` (`1.5%`) | `3.16 s` (`1.6%`) | `3.05 s` (`3.0%`) | `1.04×` | `3.3×` |
+| **`dyn_acoustic`** | `301.21 s` (`45.8%`) | `59.44 s` (`29.9%`) | **`42.41 s` (`41.9%`)** | **`1.40×`** | `7.1×` |
+| **`dyn_scalar_adv`** | `54.00 s` (`8.2%`) | `14.33 s` (`7.2%`) | **`12.14 s` (`12.0%`)** | **`1.18×`** | `4.4×` |
+| `dyn_ray_bdy_eos` | `32.27 s` (`4.9%`) | `3.15 s` (`1.6%`) | `3.09 s` (`3.1%`) | `1.02×` | `10.4×` |
+| `phys_rad` | `1.99 s` (`0.3%`) | `0.34 s` (`0.2%`) | `0.27 s` (`0.3%`) | `1.26×` | `7.4×` |
+| **`phys_sfc_pbl_cu_mp`** | `158.47 s` (`24.1%`) | `101.88 s` (`51.3%`) | **`24.46 s` (`24.2%`)** | **`4.17×`** | `6.5×` |
+| `check_finite` | `1.28 s` (`0.2%`) | `0.64 s` (`0.3%`) | `0.66 s` (`0.6%`) | `0.98×` | `1.9×` |
+| `io` | `2.05 s` (`0.3%`) | `3.98 s` (`2.0%`) | `4.34 s` (`4.3%`) | `0.92×` | `0.5×` |
 
-> **Top Next GPU Optimization Targets:** Over half of GPU runtime (**`101.88 s`, `51.3%`**) sits in `phys_sfc_pbl_cu_mp` because microphysics still executes internal `double` arithmetic, and Tesla T4 has **`1:32` FP64:FP32 throughput**. Converting GPU microphysics internals to FP32 (or testing on an L4/A100) and tuning `dyn_acoustic` (`59.44 s`, `29.9%`) are the highest-leverage next steps.
+> **Top Next GPU Optimization Targets:** After cutting `phys_sfc_pbl_cu_mp` by **`4.17×`** (`101.88 → 24.46 s`), **`dyn_acoustic` is now `#1` at `42.41 s` (`41.9%`)**. Next levers to push under `60 s` on T4: fuse `ac_mass_ww` + `ac_t`, explore CUDA Graphs across acoustic substeps, or benchmark on higher-bandwidth **L4 / A100** GPUs.
 
 ## Compute Profile: Why Finite-Volume NWP Stencils Do Not Use Matrix Math (GEMM / Tensor Cores)
 
@@ -486,7 +496,7 @@ Structurally, a horizontal finite-volume advection stencil *is* a tiny 1D convol
 
 - **Fortran WRF (`v4.8.1`):** Uses **MPI** (`dmpar`, via its built-in `RSL_LITE` halo-exchange and nesting layer) with optional **OpenMP** (`smpar`/`dm+sm`), plain Fortran loops relying on compiler auto-vectorization + standard `libm`, and `NetCDF`/`HDF5` (optional `PnetCDF`) for I/O. GPU acceleration exists only in third-party OpenACC/CUDA forks, not mainline Kokkos.
 - **`wrf-cpp` `main` (`v0`–`v7`, [`v0.1.4`]):** Links only **`OpenMP`** (`OpenMP::OpenMP_CXX`) and **`libnetcdf`**, using self-contained 64-byte aligned, hugepage-backed 3D buffers and AVX2/FMA row/column-strip stencils.
-- **`wrf-cpp` `feat/kokkos` (single-source CPU + GPU):** Replaces direct `#pragma omp` loops and hugepage buffers with **Kokkos `5.3.0`** (`Kokkos::kokkos`) + **`libnetcdf`**. On CPU it targets **OpenMP** (matching `v7` and beating Kokkos `4.5.01` by `6.5%–9.4%` in controlled 1 h A/B); on GPU it compiles the exact same physics & dynamics to **CUDA 13.0** (`198.62 s` / `3.31 min` for 24 h on Tesla T4 — **`21.40×` faster than WRF**). This follows the same portability model as **E3SM-SCREAM** (**Kokkos**), while **ERF** uses **AMReX**.
+- **`wrf-cpp` `feat/kokkos` (single-source CPU + GPU):** Replaces direct `#pragma omp` loops and hugepage buffers with **Kokkos `5.3.0`** (`Kokkos::kokkos`) + **`libnetcdf`**. On CPU it targets **OpenMP** (matching `v7` and beating Kokkos `4.5.01` by `6.5%–9.4%` in controlled 1 h A/B); on GPU it compiles the exact same physics & dynamics to **CUDA 13.0** (**`101.25 s` / `1.69 min`** for 24 h on Tesla T4 — **`41.98×` faster than WRF**). This follows the same portability model as **E3SM-SCREAM** (**Kokkos**), while **ERF** uses **AMReX**.
 
 ## Future Performance Experiments & Optimization Roadmap
 
@@ -500,10 +510,10 @@ Because `wrf-cpp` is memory-bandwidth + stencil + column-physics bound (`1,503.5
 - **PGO + Clang + AVX-512:** Profile-Guided Optimization (`-fprofile-generate` / `-fprofile-use`) typically adds `~8–15%`; AVX-512 CPUs (EPYC Zen 4/5 or Xeon Sapphire Rapids) double SIMD lane width (`16` floats/register vs AVX2's `8`).
 - **Cache physics scratch buffers & async NetCDF I/O:** Cache `km_buf` / `u0_buf` / `v0_buf` inside `step_physics` (removing per-step `~1.8 MB` allocations) and overlap the `~38 s` NetCDF writer on a background `std::thread`.
 
-### 2. GPU Port (**Done on `feat/kokkos` — `198.62 s` / `3.31 min` on Tesla T4!**)
+### 2. GPU Port (**Done on `feat/kokkos` — `101.25 s` / `1.69 min` on Tesla T4!**)
 - The entire 24 h `d01 + d02` state fits in **`1,089 MiB` VRAM** (`7.1%` of Tesla T4's `15.3 GiB`) with zero host↔device transfers except history dumps.
-- First unoptimized single-source **Kokkos `5.3.0` CUDA 13.0** pass completed 24 h (`dt=60/20`, full NetCDF I/O) in **`198.62 s` (`3.31 min`, `434.99× RT`, `21.40×` vs WRF)** with `18/18` correctness tests PASS and `0` non-finite values.
-- **Next GPU optimizations:** replace internal `double` arithmetic in `phys_sfc_pbl_cu_mp` (`51.3%` of GPU time — bottlenecked by T4's `1:32` FP64:FP32 ratio), optimize `dyn_acoustic` (`29.9%`), and benchmark on L4 / A100 GPUs.
+- Optimized single-source **Kokkos `5.3.0` CUDA 13.0** (Opts A–D: coalesced flat 1D launches, FP32 microphysics on GPU, lean stack structs, compacted active-column MP, fused `ac_uv_gpu` & PD scaling) completed 24 h (`dt=60/20`, full NetCDF I/O) in **`101.25 s` (`1.69 min`, `853.36× RT`, `41.98×` vs WRF, `1.96×` vs unoptimized GPU)** with `18/18` correctness tests PASS, `0` non-finite values, and zero CPU regression.
+- **Next GPU optimizations:** fuse/streamline `dyn_acoustic` (now `#1` at `42.41 s`, `41.9%`), explore CUDA Graphs across acoustic substeps, and benchmark on **L4 / A100** GPUs.
 
 ### 3. Hybrid Physics + Neural Emulators (`2×–5×` on column physics)
 - Replace 10-band radiation (or 2-moment microphysics) with a compact column-wise neural emulator (MLP/1D-CNN) trained on RRTMGP/Thompson outputs — unlocking **GPU Tensor Cores** where dense matrix engines excel.

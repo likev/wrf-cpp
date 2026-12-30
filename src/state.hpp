@@ -131,6 +131,8 @@ struct DomainWorkspaces {
     Field3D<Real> ph_km_buf;
     Field2D<Real> ph_u0_buf;
     Field2D<Real> ph_v0_buf;
+    Field1D<int> ph_mp_active_idx;
+    Field1D<int> ph_mp_count;
     bool ph_cu_zeroed = false;
 
     void ensure_physics(int nz_, int ny_, int nx_) {
@@ -139,6 +141,8 @@ struct DomainWorkspaces {
         ph_km_buf.resize(nz_, ny_, nx_);
         ph_u0_buf.resize(ny_, nx_ + 1);
         ph_v0_buf.resize(ny_ + 1, nx_);
+        ph_mp_active_idx.resize(ny_ * nx_);
+        ph_mp_count.resize(1);
         ph_cu_zeroed = false;
     }
 

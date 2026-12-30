@@ -3,7 +3,7 @@
 A standalone **C++20 + Kokkos 5.3.0** (single-source **OpenMP CPU + CUDA GPU**) rewrite of the **WRF-ARW** non-hydrostatic convective weather model focused on **300 × 300 km local convective rainstorm forecasting** (nested `9 km → 3 km`). It reads real WRF preprocessing files (`wrfinput_d01`, `wrfinput_d02`, `wrfbdy_d01`) directly and writes classic NetCDF-3 (`NC_64BIT_OFFSET`) `wrfout` files.
 
 On branch **`feat/kokkos`**, the exact same single-source Kokkos `5.3.0` codebase runs a full **24-hour real-data nested forecast** (`dt=60/20 s, radt=12 min`, `float32`, strict IEEE math, full NetCDF I/O) in:
-- **`3.31 min` (`198.62 s`, `435.0×` real-time, `21.40×` faster than Fortran WRF `v4.8.1`)** on a single **Tesla T4 GPU** (CUDA 13.0, **`1,089 MiB` VRAM** / `7.1%` used, `503.87 MiB` host HWM, unoptimized first pass!)
+- **`1.69 min` (`101.25 s`, `853.4×` real-time, `41.98×` faster than Fortran WRF `v4.8.1`)** on a single **Tesla T4 GPU** (CUDA 13.0, **`1,089 MiB` VRAM** / `7.1%` used, `498.1 MiB` host HWM; `1.96×` faster than the `198.62 s` unoptimized first pass!)
 - **`10.97 min` (`657.96 s`, `131.3×` real-time, `6.46×` faster than WRF)** on **AMD EPYC 7B12** (4c/8t, GCC 13.3 + LTO, **`380.40 MiB` HWM**, `-6.5%` to `-9.4%` faster than Kokkos `4.5.01` in controlled interleaved 1 h A/B)
 
 On `main` (`v0.1.4`, OpenMP `v7`), `wrf_cpp` runs in **`13.60 min` (`816.27 s`, `105.85×` RT, `5.21×` vs WRF)** with `Clang 18 + lld + LTO` at `dt=60/20 s`, **`14.94 min` (`4.74×` vs WRF)** at standard WRF `6×dx` `dt=54/18 s`, or **`20.23 min` (`3.50×` vs WRF)** at strict same-step `dt=36/12 s` with `GCC-LTO`. Compiles **`57×–75×` faster (`15.5–20.5 s` vs `19m 27s`)** on CPU.
@@ -16,12 +16,12 @@ Tested on the exact same Oklahoma convective case (`2026-07-15_00:00:00` → `20
 
 | Metric | Fortran WRF `v4.8.1` (`-np 8`) | `v7 fast` OpenMP (`60/20`, Clang) | Kokkos `4.5.01` CPU (`60/20`, GCC) | **Kokkos `5.3.0` CPU (`60/20`, GCC)** | **Kokkos `5.3.0` Tesla T4 (`60/20`, CUDA)** |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| **24h Wall time** | `4,250.66 s` (`70.84 m`) | `816.27 s` (`13.60 m`) | `927.48 s` (`15.46 m`) | **`657.96 s` (`10.97 m`)** | **`198.62 s` (`3.31 m`)** |
-| **Real-time speedup** | `20.33×` | `105.85×` | `93.16×` | **`131.31×`** | **`434.99×`** |
-| **vs WRF** | `1.00×` | `5.21×` | `4.58×` | **`6.46×`** | **`21.40×`** |
-| **Peak memory** | `6,150.3 MiB` RSS | `380.5 MiB` RSS | `373.0 MiB` HWM | `380.4 MiB` HWM | **`1,089 MiB` VRAM** (`7.1%`) / `503.9 MiB` HWM |
-| **`d02` max rain / `>1 mm`** | `83.8 mm` / `18.0%` | `142.7 mm` / `2.01%` | `143.0 mm` / `2.01%` | `143.0 mm` / `2.01%` | `140.7 mm` / `2.01%` |
-| **`d02` `W` min / max** | `-8.1 / +19.3 m/s` | `-4.10 / +21.26 m/s` | `-4.08 / +21.26 m/s` | `-4.07 / +21.29 m/s` | `-4.10 / +20.85 m/s` |
+| **24h Wall time** | `4,250.66 s` (`70.84 m`) | `816.27 s` (`13.60 m`) | `927.48 s` (`15.46 m`) | **`657.96 s` (`10.97 m`)** | **`101.25 s` (`1.69 m`)** |
+| **Real-time speedup** | `20.33×` | `105.85×` | `93.16×` | **`131.31×`** | **`853.36×`** |
+| **vs WRF** | `1.00×` | `5.21×` | `4.58×` | **`6.46×`** | **`41.98×`** |
+| **Peak memory** | `6,150.3 MiB` RSS | `380.5 MiB` RSS | `373.0 MiB` HWM | `380.4 MiB` HWM | **`1,089 MiB` VRAM** (`7.1%`) / `498.1 MiB` HWM |
+| **`d02` max rain / `>1 mm`** | `83.8 mm` / `18.0%` | `142.7 mm` / `2.01%` | `143.0 mm` / `2.01%` | `143.0 mm` / `2.01%` | `141.0 mm` / `2.01%` |
+| **`d02` `W` min / max** | `-8.1 / +19.3 m/s` | `-4.10 / +21.26 m/s` | `-4.08 / +21.26 m/s` | `-4.07 / +21.29 m/s` | `-4.03 / +21.12 m/s` |
 | **`d02` `T2` min / `21Z p95`** | `17.2 / 35.9 °C` *(ASOS `19.4/35.0`)* | `19.2 / 36.0 °C` | `19.2 / 36.0 °C` | `19.2 / 35.8 °C` | `19.2 / 35.8 °C` |
 | **`d01` `>1 mm`** | `22.3%` | `23.3%` | `23.3%` | `23.3%` | `23.4%` |
 
@@ -153,7 +153,7 @@ Prioritized improvements based on our 24-hour Oklahoma convective storm benchmar
 - [x] **11-way `v6.3` physics sweep & `exp04` defaults promoted:** Ranked `#1 exp04` (`storm_score = 0.066`, `bal. = 0.295`; `#2 exp11` `0.081 / 0.307`) promoted to `src/config.hpp` & `src/main.cpp` (`18/18` `ctest` PASS): `d02` peak **`86.1 mm`**, **`W +18.55 m/s`**, **`-3.56 °C` cold pool**, `21Z p95 T2` **`35.8 °C`**, `d01 >1 mm` **`22.8%`**, `24.68 min` (**`2.87×` vs WRF**). Remaining cold-start onset lag (`23:00Z`, `0.21% >1 mm` vs MRMS `24.9%`) points directly to data assimilation, higher-frequency LBCs, and earlier spin-up below.
 
 ### 2. GPU Port (Unlock `1 km` Grids & Fast Ensembles)
-- [x] **CUDA / Kokkos backend (`feat/kokkos`):** Single-source **Kokkos `5.3.0` (`CUDA 13.0`)** port runs 24 h (`dt=60/20`, full NetCDF I/O, strict IEEE math) in **`198.62 s` (`3.31 min`, `435.0× RT`, `21.40×` vs WRF)** on **Tesla T4** using **`1,089 MiB` VRAM** (`7.1%`), `18/18` correctness tests PASS, `0` non-finite. Next: FP32 microphysics internals (`51.3%` of T4 GPU time) and `dyn_acoustic` tuning (`29.9%`).
+- [x] **CUDA / Kokkos backend (`feat/kokkos`):** Optimized single-source **Kokkos `5.3.0` (`CUDA 13.0`)** port runs 24 h (`dt=60/20`, full NetCDF I/O, strict IEEE math) in **`101.25 s` (`1.69 min`, `853.4× RT`, `41.98×` vs WRF, `6.50×` vs CPU Kokkos `5.3.0`)** on **Tesla T4** using **`1,089 MiB` VRAM** (`7.1%`) / `498.1 MiB` HWM, `18/18` correctness tests PASS, `0` non-finite, zero CPU regression. Next: `dyn_acoustic` tuning (`41.9%` of T4 GPU time) and L4 / A100 benchmarks.
 - [ ] **Higher-frequency boundaries & local refinement:** Use `1-hour` GFS/ECMWF lateral boundary updates (instead of `3-hour`) and add optional urban canopy / steep-terrain support for urban flash floods.
 
 ### 3. Rapid-Refresh Data Assimilation (Biggest Skill Jump for Hours `0–6`)
