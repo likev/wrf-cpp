@@ -1,12 +1,155 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 #include "config.hpp"
 #include "field.hpp"
 
 namespace wrf {
+
+/// Precomputed 2D bilinear interpolation descriptor for one child border strip cell.
+struct NestCell {
+    std::uint32_t dst_off = 0;
+    std::uint32_t p00 = 0;
+    std::uint32_t p01 = 0;
+    std::uint32_t p10 = 0;
+    std::uint32_t p11 = 0;
+    Real c00 = static_cast<Real>(0.0);
+    Real c01 = static_cast<Real>(0.0);
+    Real c10 = static_cast<Real>(0.0);
+    Real c11 = static_cast<Real>(0.0);
+    Real w = static_cast<Real>(0.0);
+    Real omw = static_cast<Real>(0.0);
+};
+
+/// Border-strip dry-column-mass tables for d01 lateral boundary uncoupling.
+struct BorderMutBuffers {
+    int W = 0;
+    int ny = 0;
+    int nx = 0;
+    Field2D<Real> south;  // (W, nx)
+    Field2D<Real> north;  // (W, nx)
+    Field2D<Real> west;   // (ny, W)
+    Field2D<Real> east;   // (ny, W)
+
+    void ensure(int w_in, int ny_in, int nx_in) {
+        if (W == w_in && ny == ny_in && nx == nx_in) return;
+        W = w_in; ny = ny_in; nx = nx_in;
+        south.resize(W, nx);
+        north.resize(W, nx);
+        west.resize(ny, W);
+        east.resize(ny, W);
+    }
+};
+
+struct NestMapBuffer {
+    int ny_c = 0, nx_c = 0, ny_p = 0, nx_p = 0;
+    int i_ps = 0, j_ps = 0, ratio = 0, W = 0, stag = -1;
+    Field1D<NestCell> cells;
+};
+
+/// Owned per-domain workspaces (eliminates ALL thread_local / static Kokkos View caches).
+struct DomainWorkspaces {
+    DomainWorkspaces() = default;
+    DomainWorkspaces(const DomainWorkspaces&) = delete;
+    DomainWorkspaces& operator=(const DomainWorkspaces&) = delete;
+    DomainWorkspaces(DomainWorkspaces&&) noexcept = default;
+    DomainWorkspaces& operator=(DomainWorkspaces&&) noexcept = default;
+
+    // Scalar advection flux workspace (dynamics.cpp)
+    int sc_nz = 0, sc_ny = 0, sc_nx = 0;
+    Field3D<Real> sc_fx;
+    Field3D<Real> sc_fy;
+    Field3D<Real> sc_fz;
+    Field3D<Real> sc_scale;
+    Field2D<std::uint8_t> sc_row_nz;
+    Field2D<std::uint8_t> sc_row_active;
+
+    void ensure_scalar(int nz_, int ny_, int nx_) {
+        if (sc_nz == nz_ && sc_ny == ny_ && sc_nx == nx_) return;
+        sc_nz = nz_; sc_ny = ny_; sc_nx = nx_;
+        sc_fx.resize(nz_, ny_, nx_ + 1);
+        sc_fy.resize(nz_, ny_ + 1, nx_);
+        sc_fz.resize(nz_ + 1, ny_, nx_);
+        sc_scale.resize(nz_, ny_, nx_);
+        sc_row_nz.resize(nz_, ny_);
+        sc_row_active.resize(nz_, ny_);
+    }
+
+    // Acoustic substep reference workspace (dynamics.cpp)
+    int ac_nz = 0, ac_ny = 0, ac_nx = 0;
+    Field3D<Real> ac_p_full_save;
+    Field3D<Real> ac_alpha_t_save;
+    Field3D<Real> ac_c_coef;
+    Field3D<Real> ac_mt_init;
+    Field3D<Real> ac_mt_save;
+    Field3D<Real> ac_base_div_t;
+    Field3D<Real> ac_t_rhs_base;
+    Field3D<Real> ac_qt_cache;
+    Field3D<Real> ac_p_old;
+    Field3D<Real> ac_al_old;
+    Field3D<Real> ac_alt_old;
+    Field2D<Real> ac_mut_t0;
+    Field2D<Real> ac_mut_a;
+    Field2D<Real> ac_mut_b;
+    Field2D<Real> ac_mu_new;
+    Field2D<Real> ac_inv_msfu;
+    Field2D<Real> ac_inv_msfv;
+    Field2D<Real> ac_msft2;
+    Field2D<Real> ac_w_bot_dhx;
+    Field2D<Real> ac_w_bot_dhy;
+
+    void ensure_acoustic(int nz_, int ny_, int nx_) {
+        if (ac_nz == nz_ && ac_ny == ny_ && ac_nx == nx_) return;
+        ac_nz = nz_; ac_ny = ny_; ac_nx = nx_;
+        ac_p_full_save.resize(nz_, ny_, nx_);
+        ac_alpha_t_save.resize(nz_, ny_, nx_);
+        ac_c_coef.resize(nz_, ny_, nx_);
+        ac_mt_init.resize(nz_, ny_, nx_);
+        ac_mt_save.resize(nz_, ny_, nx_);
+        ac_base_div_t.resize(nz_, ny_, nx_);
+        ac_t_rhs_base.resize(nz_, ny_, nx_);
+        ac_qt_cache.resize(nz_, ny_, nx_);
+        ac_p_old.resize(nz_, ny_, nx_);
+        ac_al_old.resize(nz_, ny_, nx_);
+        ac_alt_old.resize(nz_, ny_, nx_);
+        ac_mut_t0.resize(ny_, nx_);
+        ac_mut_a.resize(ny_, nx_);
+        ac_mut_b.resize(ny_, nx_);
+        ac_mu_new.resize(ny_, nx_);
+        ac_inv_msfu.resize(ny_, nx_ + 1);
+        ac_inv_msfv.resize(ny_ + 1, nx_);
+        ac_msft2.resize(ny_, nx_);
+        ac_w_bot_dhx.resize(ny_, nx_);
+        ac_w_bot_dhy.resize(ny_, nx_);
+    }
+
+    // Physics workspace (physics.cpp)
+    int ph_nz = 0, ph_ny = 0, ph_nx = 0;
+    Field3D<Real> ph_km_buf;
+    Field2D<Real> ph_u0_buf;
+    Field2D<Real> ph_v0_buf;
+    bool ph_cu_zeroed = false;
+
+    void ensure_physics(int nz_, int ny_, int nx_) {
+        if (ph_nz == nz_ && ph_ny == ny_ && ph_nx == nx_) return;
+        ph_nz = nz_; ph_ny = ny_; ph_nx = nx_;
+        ph_km_buf.resize(nz_, ny_, nx_);
+        ph_u0_buf.resize(ny_, nx_ + 1);
+        ph_v0_buf.resize(ny_ + 1, nx_);
+        ph_cu_zeroed = false;
+    }
+
+    // Cached lateral boundary & nesting workspaces (boundary.cpp)
+    BorderMutBuffers bdy_mut_mass;
+    BorderMutBuffers bdy_mut_u;
+    BorderMutBuffers bdy_mut_v;
+    NestMapBuffer nest_mass;
+    NestMapBuffer nest_u;
+    NestMapBuffer nest_v;
+};
 
 /// Staggered WRF-ARW domain state with preallocated RK3, acoustic, and physics buffers.
 ///
@@ -185,7 +328,13 @@ struct DomainState {
     Field2D<int> ivgtyp;        ///< Vegetation category (USGS/MODIS)
     Field2D<int> isltyp;        ///< Soil category (STATSGO)
 
+    mutable DomainWorkspaces ws; ///< Device/host scratch workspaces (owned, no thread_local Views)
+
     DomainState() = default;
+    DomainState(const DomainState&) = delete;
+    DomainState& operator=(const DomainState&) = delete;
+    DomainState(DomainState&&) noexcept = default;
+    DomainState& operator=(DomainState&&) noexcept = default;
 
     explicit DomainState(const DomainConfig& cfg)
         : id(cfg.id),
@@ -559,6 +708,54 @@ struct DomainState {
                 }
             }
         }
+        sync_all_to_device();
+    }
+
+    /// Synchronize all host-loaded fields to the active Kokkos device (no-op on CPU).
+    void sync_all_to_device() {
+        if constexpr (kIsHostExec) return;
+        znu.sync_to_device(); znw.sync_to_device(); dnw.sync_to_device(); dn.sync_to_device();
+        rdnw.sync_to_device(); rdn.sync_to_device();
+        c1h.sync_to_device(); c2h.sync_to_device(); c1f.sync_to_device(); c2f.sync_to_device();
+        dzs.sync_to_device();
+        hgt.sync_to_device(); msft.sync_to_device(); msfu.sync_to_device(); msfv.sync_to_device();
+        f.sync_to_device(); e.sync_to_device(); xlat.sync_to_device(); xlong.sync_to_device();
+        pb.sync_to_device(); phb.sync_to_device(); alb.sync_to_device(); alt.sync_to_device();
+        p.sync_to_device(); al.sync_to_device(); rho.sync_to_device(); z.sync_to_device();
+        temp.sync_to_device(); ww.sync_to_device(); eddy_k.sync_to_device();
+        mub.sync_to_device(); mu.sync_to_device(); mut.sync_to_device();
+        u.sync_to_device(); v.sync_to_device(); w.sync_to_device(); ph.sync_to_device();
+        t.sync_to_device();
+        qv.sync_to_device(); qc.sync_to_device(); qr.sync_to_device();
+        qi.sync_to_device(); qs.sync_to_device(); qg.sync_to_device();
+        nr.sync_to_device(); ni.sync_to_device(); ns.sync_to_device(); ng.sync_to_device();
+        tsk.sync_to_device(); tslb.sync_to_device(); smois.sync_to_device();
+        t2.sync_to_device(); u10.sync_to_device(); v10.sync_to_device();
+        psfc.sync_to_device(); rainc.sync_to_device(); rainnc.sync_to_device();
+        hfx.sync_to_device(); qfx.sync_to_device(); ust.sync_to_device(); pblh.sync_to_device();
+        swdown.sync_to_device(); glw.sync_to_device(); albedo.sync_to_device();
+        emiss.sync_to_device(); z0.sync_to_device(); vegfra.sync_to_device();
+        tmn.sync_to_device(); canwat.sync_to_device(); lai.sync_to_device();
+        lw_tend.sync_to_device(); sw_tend.sync_to_device();
+        pbl_t_tend.sync_to_device(); pbl_u_tend.sync_to_device();
+        pbl_v_tend.sync_to_device(); pbl_qv_tend.sync_to_device();
+        cu_t_tend.sync_to_device(); cu_qv_tend.sync_to_device(); cu_qc_tend.sync_to_device();
+        xland.sync_to_device(); ivgtyp.sync_to_device(); isltyp.sync_to_device();
+    }
+
+    /// Synchronize history/diagnostic fields from Kokkos device to host (no-op on CPU).
+    void sync_outputs_to_host() {
+        if constexpr (kIsHostExec) return;
+        u.sync_to_host(); v.sync_to_host(); w.sync_to_host();
+        ph.sync_to_host(); phb.sync_to_host();
+        t.sync_to_host(); p.sync_to_host(); pb.sync_to_host();
+        qv.sync_to_host(); qc.sync_to_host(); qr.sync_to_host();
+        qi.sync_to_host(); qs.sync_to_host(); qg.sync_to_host();
+        mu.sync_to_host(); mub.sync_to_host();
+        t2.sync_to_host(); u10.sync_to_host(); v10.sync_to_host();
+        psfc.sync_to_host(); rainc.sync_to_host(); rainnc.sync_to_host();
+        swdown.sync_to_host(); glw.sync_to_host();
+        hfx.sync_to_host(); qfx.sync_to_host(); tsk.sync_to_host(); pblh.sync_to_host();
     }
 };
 

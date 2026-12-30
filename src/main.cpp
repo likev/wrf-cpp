@@ -13,6 +13,7 @@
 #include "config.hpp"
 #include "dynamics.hpp"
 #include "io_netcdf.hpp"
+#include "kokkos_utils.hpp"
 #include "physics.hpp"
 #include "state.hpp"
 
@@ -32,7 +33,8 @@ struct DomainStats {
     double max_qhyd = 0.0;
 };
 
-DomainStats compute_stats(const wrf::DomainState& s) {
+DomainStats compute_stats(wrf::DomainState& s) {
+    s.sync_outputs_to_host();
     DomainStats st;
     for (int k = 0; k <= s.nz; ++k) {
         for (int j = 0; j < s.ny; ++j) {
@@ -347,19 +349,27 @@ bool parse_args(int argc, char** argv, wrf::RunConfig& cfg) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Pre-scan --threads before Kokkos initialization.
+    int init_threads = 0;
+    for (int i = 1; i < argc - 1; ++i) {
+        if (std::string(argv[i]) == "--threads") {
+            init_threads = std::atoi(argv[i + 1]);
+            break;
+        }
+    }
+    Kokkos::InitializationSettings kokkos_settings;
+    if (init_threads > 0) {
+        kokkos_settings.set_num_threads(init_threads);
+    }
+    Kokkos::ScopeGuard kokkos_guard(kokkos_settings);
+
+    {  // Inner scope ensures all Kokkos::View fields are destroyed before Kokkos::finalize().
     wrf::RunConfig run_cfg;
     if (!parse_args(argc, argv, run_cfg)) {
         return 1;
     }
 
-#ifdef _OPENMP
-    if (run_cfg.threads > 0) {
-        omp_set_num_threads(run_cfg.threads);
-    }
-    const int active_threads = omp_get_max_threads();
-#else
-    const int active_threads = 1;
-#endif
+    const int active_threads = wrf::ExecSpace().concurrency();
 
 #ifdef WRF_USE_FLOAT32
     const char* precision_str = "float32";
@@ -370,8 +380,8 @@ int main(int argc, char** argv) {
     const wrf::DomainConfig& d01_cfg = run_cfg.d01;
     const wrf::DomainConfig& d02_cfg = run_cfg.d02;
 
-    std::printf("wrf_cpp starting (%s, OpenMP threads=%d, hours=%.3f, mode=%s, io=%s)\n",
-                precision_str, active_threads, run_cfg.hours,
+    std::printf("wrf_cpp starting (%s, Kokkos=%s, threads=%d, hours=%.3f, mode=%s, io=%s)\n",
+                precision_str, wrf::ExecSpace::name(), active_threads, run_cfg.hours,
                 run_cfg.synthetic ? "synthetic" : "wrfinput",
                 run_cfg.no_io ? "off" : "on");
     std::printf("  d01: %dx%dx%d mass (dx=%.0f m, dt=%.1f s, cu=%d, hist=%.1f min)\n",
@@ -684,5 +694,6 @@ int main(int argc, char** argv) {
         row("instrumented_sum", sum_s);
         row("unaccounted", std::max(0.0, total_wall_s - sum_s));
     }
+    }  // end Kokkos scope
     return 0;
 }

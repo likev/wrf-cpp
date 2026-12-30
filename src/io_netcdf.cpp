@@ -492,22 +492,36 @@ bool check_array_finite(
     const Real* __restrict__ data = f.data();
     std::size_t first_bad = n;
 
-    #pragma omp parallel for reduction(min : first_bad) if (n > 4096)
-    for (std::size_t idx = 0; idx < n; ++idx) {
-        const double v = static_cast<double>(data[idx]);
-        if (!std::isfinite(v)) {
-            if (idx < first_bad) first_bad = idx;
-        }
+    if (n > 0) {
+        auto v = f.view();
+        const Real* __restrict__ ptr = v.data();
+        Kokkos::parallel_reduce(
+            "check_array_finite",
+            Kokkos::RangePolicy<ExecSpace>(0, n),
+            KOKKOS_LAMBDA(std::size_t idx, std::size_t& lmin) {
+                const Real val = ptr[idx];
+                if (!Kokkos::isfinite(static_cast<double>(val))) {
+                    if (idx < lmin) lmin = idx;
+                }
+            },
+            Kokkos::Min<std::size_t>(first_bad));
     }
 
     if (first_bad < n) {
+        double bad_val = 0.0;
+        if constexpr (kIsHostExec) {
+            bad_val = static_cast<double>(data[first_bad]);
+        } else {
+            auto hv = Kokkos::create_mirror_view_and_copy(HostSpace{}, f.view());
+            bad_val = static_cast<double>(hv.data()[first_bad]);
+        }
         const std::size_t plane = static_cast<std::size_t>(ny) * static_cast<std::size_t>(nx);
         const int k = (nz > 1 && plane > 0) ? static_cast<int>(first_bad / plane) : 0;
         const std::size_t rem = (plane > 0) ? (first_bad % plane) : 0;
         const int j = (nx > 0) ? static_cast<int>(rem / static_cast<std::size_t>(nx)) : 0;
         const int i = (nx > 0) ? static_cast<int>(rem % static_cast<std::size_t>(nx)) : 0;
         std::ostringstream oss;
-        oss << name << " non-finite value (" << static_cast<double>(data[first_bad])
+        oss << name << " non-finite value (" << bad_val
             << ") at (" << k << "," << j << "," << i << ")";
         msg = oss.str();
         return false;
@@ -831,6 +845,7 @@ bool load_wrfinput(const std::string& path, DomainState& s, std::string* err) {
     read_field2d(nc.id, "PBLH", s.pblh, 0, false, err);
 
     s.sim_time_s = 0.0;
+    s.sync_all_to_device();
     return true;
 }
 
@@ -901,6 +916,7 @@ bool load_wrfbdy(
     bdy.interval_seconds = interval_seconds;
     bdy.slice_start_time_s = static_cast<double>(time_slice) * interval_seconds;
     bdy.loaded = true;
+    bdy.sync_to_device();
     return true;
 }
 
@@ -1141,6 +1157,10 @@ bool WrfOutWriter::write_frame(const DomainState& s, double sim_time_s, std::str
     }
 
     std::vector<float> scratch;
+    if constexpr (!kIsHostExec) {
+        DomainState& s_mut = const_cast<DomainState&>(s);
+        s_mut.sync_outputs_to_host();
+    }
     if (!write_field2d_float(ncid_, var_t2_, idx, s.t2, scratch, "T2", err) ||
         !write_field2d_float(ncid_, var_u10_, idx, s.u10, scratch, "U10", err) ||
         !write_field2d_float(ncid_, var_v10_, idx, s.v10, scratch, "V10", err) ||

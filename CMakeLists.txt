@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 project(wrf_cpp LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -14,8 +14,39 @@ option(WRF_OPT_NATIVE "Enable -march=native -funroll-loops and IEEE-safe vectori
 option(WRF_OPT_LTO "Enable Link-Time Optimization (-flto)" OFF)
 option(WRF_PGO_GEN "Enable -fprofile-generate" OFF)
 option(WRF_PGO_USE "Enable -fprofile-use -fprofile-correction" OFF)
+option(WRF_USE_KOKKOS "Build with Kokkos portability layer" ON)
 
-find_package(OpenMP REQUIRED)
+if(WRF_USE_KOKKOS)
+    find_package(Kokkos 4.0 QUIET)
+    if(NOT Kokkos_FOUND)
+        include(FetchContent)
+        if(NOT DEFINED Kokkos_ENABLE_CUDA AND NOT DEFINED Kokkos_ENABLE_HIP AND NOT DEFINED Kokkos_ENABLE_SYCL)
+            if(NOT DEFINED Kokkos_ENABLE_OPENMP)
+                set(Kokkos_ENABLE_OPENMP ON CACHE BOOL "Enable Kokkos OpenMP backend" FORCE)
+            endif()
+        else()
+            if(Kokkos_ENABLE_CUDA)
+                set(Kokkos_ENABLE_CUDA_LAMBDA ON CACHE BOOL "Enable Kokkos CUDA lambdas" FORCE)
+                set(Kokkos_ENABLE_CUDA_CONSTEXPR ON CACHE BOOL "Enable Kokkos CUDA constexpr" FORCE)
+            endif()
+            if(NOT DEFINED Kokkos_ENABLE_OPENMP AND NOT DEFINED Kokkos_ENABLE_SERIAL)
+                set(Kokkos_ENABLE_SERIAL ON CACHE BOOL "Enable Kokkos Serial host backend" FORCE)
+            endif()
+        endif()
+        set(Kokkos_ENABLE_TESTS OFF CACHE BOOL "Disable Kokkos tests" FORCE)
+        set(Kokkos_ENABLE_EXAMPLES OFF CACHE BOOL "Disable Kokkos examples" FORCE)
+        set(Kokkos_ENABLE_DEPRECATED_CODE_4 OFF CACHE BOOL "Disable deprecated Kokkos 4 code" FORCE)
+        FetchContent_Declare(
+            kokkos
+            GIT_REPOSITORY https://github.com/kokkos/kokkos.git
+            GIT_TAG 4.5.01
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(kokkos)
+    endif()
+else()
+    find_package(OpenMP REQUIRED)
+endif()
 
 # Locate NetCDF C library (libnetcdf)
 find_package(PkgConfig QUIET)
@@ -57,33 +88,48 @@ function(wrf_configure_target target_name)
     if(WRF_NETCDF_LIBRARY_DIRS)
         target_link_directories(${target_name} PRIVATE ${WRF_NETCDF_LIBRARY_DIRS})
     endif()
-    target_link_libraries(${target_name} PRIVATE
-        OpenMP::OpenMP_CXX
-        ${WRF_NETCDF_LIBRARIES}
-    )
-    target_compile_options(${target_name} PRIVATE
-        -Wall -Wextra -Wpedantic
-        $<$<CONFIG:Release>:-O3>
-        $<$<CONFIG:Debug>:-O0 -g>
-    )
+    if(WRF_USE_KOKKOS)
+        target_link_libraries(${target_name} PRIVATE
+            Kokkos::kokkos
+            ${WRF_NETCDF_LIBRARIES}
+        )
+        target_compile_definitions(${target_name} PRIVATE WRF_USE_KOKKOS)
+    else()
+        target_link_libraries(${target_name} PRIVATE
+            OpenMP::OpenMP_CXX
+            ${WRF_NETCDF_LIBRARIES}
+        )
+    endif()
+    if(NOT Kokkos_ENABLE_CUDA)
+        target_compile_options(${target_name} PRIVATE
+            -Wall -Wextra -Wpedantic
+            $<$<CONFIG:Release>:-O3>
+            $<$<CONFIG:Debug>:-O0 -g>
+        )
+    else()
+        target_compile_options(${target_name} PRIVATE
+            $<$<CONFIG:Release>:-O3>
+            $<$<CONFIG:Debug>:-O0 -g>
+        )
+    endif()
     if(WRF_USE_FLOAT32)
         target_compile_definitions(${target_name} PRIVATE WRF_USE_FLOAT32)
     endif()
-    if(WRF_OPT_NATIVE)
+    if(WRF_OPT_NATIVE AND NOT Kokkos_ENABLE_CUDA)
         target_compile_options(${target_name} PRIVATE
             -O3 -march=native -funroll-loops -ffp-contract=fast
             -fno-math-errno -fno-trapping-math
         )
     endif()
-    if(WRF_OPT_LTO)
+    if(WRF_OPT_LTO AND NOT Kokkos_ENABLE_CUDA)
         target_compile_options(${target_name} PRIVATE -flto)
         target_link_options(${target_name} PRIVATE -flto)
     endif()
-    if(WRF_PGO_GEN)
+    if(WRF_PGO_GEN AND NOT Kokkos_ENABLE_CUDA)
         target_compile_options(${target_name} PRIVATE -fprofile-generate)
         target_link_options(${target_name} PRIVATE -fprofile-generate)
     endif()
-    if(WRF_PGO_USE)
+    if(WRF_PGO_USE AND NOT Kokkos_ENABLE_CUDA)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(${target_name} PRIVATE -fprofile-use -fprofile-correction)
             target_link_options(${target_name} PRIVATE -fprofile-use -fprofile-correction)

@@ -1477,21 +1477,25 @@ bool test_grell_freitas_cumulus() {
 
 }  // namespace
 
-int main() {
-    std::cout << "WRF-C++20 v6 Correctness Suite (precision="
-              << (kUseFloat32 ? "float32" : "float64") << ")\n";
-
+int main(int argc, char** argv) {
+    Kokkos::ScopeGuard kokkos_guard(argc, argv);
     int failures = 0;
-    if (!test_dry_hydrostatic_balance()) ++failures;
-    if (!test_advection_accuracy_positivity_mass()) ++failures;
-    if (!test_rising_thermal_bubble()) ++failures;
-    if (!test_microphysics_conservation()) ++failures;
-    if (!test_boundary_and_nesting()) ++failures;
-    if (!test_microphysics_2moment_coldpool()) ++failures;
-    if (!test_multiband_radiation_diurnal()) ++failures;
-    if (!test_noahmp_evapotranspiration()) ++failures;
-    if (!test_grell_freitas_cumulus()) ++failures;
+    {
+        std::cout << "WRF-C++20 Kokkos Correctness Suite (exec="
+                  << wrf::ExecSpace::name()
+                  << ", precision=" << (kUseFloat32 ? "float32" : "float64") << ")\n";
 
-    std::cout << "\nSummary: " << (9 - failures) << "/9 tests PASSED.\n";
+        if (!test_dry_hydrostatic_balance()) ++failures;
+        if (!test_advection_accuracy_positivity_mass()) ++failures;
+        if (!test_rising_thermal_bubble()) ++failures;
+        if (!test_microphysics_conservation()) ++failures;
+        if (!test_boundary_and_nesting()) ++failures;
+        if (!test_microphysics_2moment_coldpool()) ++failures;
+        if (!test_multiband_radiation_diurnal()) ++failures;
+        if (!test_noahmp_evapotranspiration()) ++failures;
+        if (!test_grell_freitas_cumulus()) ++failures;
+
+        std::cout << "\nSummary: " << (9 - failures) << "/9 tests PASSED.\n";
+    }
     return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -412,6 +412,14 @@ Structurally, a horizontal finite-volume advection stencil *is* a tiny 1D convol
 
 **What actually accelerates `wrf-cpp`:** unit-stride `i` layout, cache-line SIMD tiling (`kVec = 16` floats), zero-allocation workspaces, active-row / cloud-free skipping, and memory bandwidth — on GPUs, **HBM bandwidth** accelerates direct stencils `10–30×` without matrix ops, while matrix engines help only when replacing slow column physics with a **neural-network emulator** or adopting a full ML/hybrid model (NeuralGCM, GraphCast, FourCastNet).
 
+### Parallelism & HPC Libraries (OpenMP vs. MPI vs. Kokkos / AMReX)
+
+Neither **Fortran WRF (`v4.8.1`)** nor **`wrf-cpp`** uses **Kokkos**, **AMReX**, **BLAS**, **LAPACK**, or **Eigen**:
+
+- **Fortran WRF (`v4.8.1`):** Uses **MPI** (`dmpar`, via its built-in `RSL_LITE` halo-exchange and nesting layer) with optional **OpenMP** (`smpar`/`dm+sm`), plain Fortran loops relying on compiler auto-vectorization + standard `libm`, and `NetCDF`/`HDF5` (optional `PnetCDF`) for I/O. GPU acceleration exists only in third-party OpenACC/CUDA forks, not mainline Kokkos.
+- **`wrf-cpp` ([`CMakeLists.txt`](../CMakeLists.txt)):** Links only **two** external libraries — **`OpenMP`** (`OpenMP::OpenMP_CXX`) for CPU multi-threading and **`libnetcdf`** for reading `wrfinput`/`wrfbdy` and writing `wrfout`. Everything else is self-contained C++20: 64-byte aligned, hugepage-backed 3D buffers ([`src/field.hpp`](../src/field.hpp)), SIMD-friendly row/column-strip stencils in [`src/dynamics.cpp`](../src/dynamics.cpp) and [`src/physics.cpp`](../src/physics.cpp) auto-vectorized to AVX2/FMA via `-O3 -march=native -flto`, and branchless `fast_expf`/`fast_logf`.
+- **Why no Kokkos on CPU — and when it pays off:** On a single CPU node, Kokkos compiles down to **OpenMP** threads under the hood, adding build complexity and abstraction overhead without beating direct OpenMP + AVX2 loops. Next-generation C++ weather models such as **E3SM-SCREAM** (**Kokkos**) and **ERF** (**AMReX**) adopt performance-portability frameworks so a single C++ codebase can target CPUs and GPUs (CUDA, HIP, SYCL) without separate backends. Adopting Kokkos (or direct CUDA/SYCL) becomes worthwhile for `wrf-cpp` when porting to GPUs (T4/L4/A100/H100) for `10×–30×` higher HBM bandwidth.
+
 ## Future Performance Experiments & Optimization Roadmap
 
 Because `wrf-cpp` is memory-bandwidth + stencil + column-physics bound (`1,503.52 s` for 24 h on 4c/8t `AMD EPYC 7B12`, `376.2 MiB` RSS, `2.83×` faster than Fortran WRF `v4.8.1`), future optimization experiments fall into four tiers:

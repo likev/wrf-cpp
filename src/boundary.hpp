@@ -29,6 +29,14 @@ struct LateralSlab3D {
     }
 
     bool allocated() const noexcept { return !bxs.empty(); }
+
+    void sync_to_device() {
+        if constexpr (kIsHostExec) return;
+        bxs.sync_to_device(); bxe.sync_to_device();
+        bys.sync_to_device(); bye.sync_to_device();
+        btxs.sync_to_device(); btxe.sync_to_device();
+        btys.sync_to_device(); btye.sync_to_device();
+    }
 };
 
 /// Lateral boundary edge slab for a 2D field (`MU`).
@@ -51,6 +59,14 @@ struct LateralSlab2D {
     }
 
     bool allocated() const noexcept { return !bxs.empty(); }
+
+    void sync_to_device() {
+        if constexpr (kIsHostExec) return;
+        bxs.sync_to_device(); bxe.sync_to_device();
+        bys.sync_to_device(); bye.sync_to_device();
+        btxs.sync_to_device(); btxe.sync_to_device();
+        btys.sync_to_device(); btye.sync_to_device();
+    }
 };
 
 /// Outer-domain lateral boundary state read from `wrfbdy_d01`.
@@ -86,6 +102,17 @@ struct BoundaryData {
         t.allocate(spec_bdy_width, nz, ny, nx);
         mu.allocate(spec_bdy_width, ny, nx);
         qv.allocate(spec_bdy_width, nz, ny, nx);
+    }
+
+    void sync_to_device() {
+        if constexpr (kIsHostExec) return;
+        u.sync_to_device();
+        v.sync_to_device();
+        w.sync_to_device();
+        ph.sync_to_device();
+        t.sync_to_device();
+        mu.sync_to_device();
+        qv.sync_to_device();
     }
 };
 
